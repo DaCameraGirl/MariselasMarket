@@ -9,7 +9,8 @@ export const fresh = (profile = defaultMarketProfile) => ({
   maxStops: 2, stopCost: 0, allowMembership: false, bulk: true, memberships: [], joinMemberships: false,
   mileCents: 0, pickupFeeCents: null, deliveryFeeCents: null, averageMph: 25, stopMinutes: 8, minimumSavings: 0,
   receipts: [], budgets: { week: {}, month: {}, year: {} }, consumption: [], menuTemplates: [], mealRequests: [],
-  watch: [], watchAuto:false, clipped: [], restaurantFavorites: [], bulkSettings: { line: '', weekly: null, weeks: null, maxPacks: null, annual: null },
+  watch: [], watchAuto:false, clipped: [], restaurantFavorites: [], mealCostComparison: null,
+  bulkSettings: { line: '', weekly: null, weeks: null, maxPacks: null, annual: null },
 });
 let storageIssue = false;
 export function guestState(profile) {

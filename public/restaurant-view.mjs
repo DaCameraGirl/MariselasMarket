@@ -5,7 +5,24 @@ const stamp=value=>html(new Date(value).toLocaleString());
 const quoteKey=quote=>JSON.stringify([quote.provider,quote.restaurantId,quote.method,quote.retrievedAt,quote.packs.map(row=>[row.id,row.qty])]);
 const pair=(key,value)=>'<dt>'+html(key)+'</dt><dd>'+(value===null?'Unavailable':usd(value))+'</dd>';
 const external=(href,label)=>'<a class="text-link" href="'+html(href)+'" target="_blank" rel="noopener">'+html(label)+' ↗</a>';
-export function cookOrOrder({status,offers,result,cook,error,zip,favorites,orders,signedIn,busy,canEdit}) {
+function manualComparison(comparison, canEdit) {
+  const difference = comparison ? comparison.order - comparison.cook : 0;
+  return '<section class="panel results"><div class="strip"><h2>Compare your own prices</h2>'
+    + (canEdit ? btn(comparison ? 'Edit comparison' : 'Enter prices', 'meal-cost-compare', 'primary') : '') + '</div>'
+    + (comparison ? '<p><strong>' + html(comparison.name) + '</strong> · ' + comparison.portions + ' servings</p>'
+      + '<dl class="facts">'
+      + pair('Cook at home', comparison.cook) + pair('Cooking cost per serving', Math.round(comparison.cook / comparison.portions))
+      + pair('Order out', comparison.order) + pair('Order cost per serving', Math.round(comparison.order / comparison.portions))
+      + '</dl><p class="info">' + (difference === 0 ? 'Both options have the same total.'
+        : (difference > 0 ? 'Cooking' : 'Ordering') + ' costs ' + usd(Math.abs(difference)) + ' less.') + '</p>'
+      + '<p class="micro muted">Based on the totals you entered.</p>'
+      + (canEdit ? '<div class="actions">' + btn('Plan this order', 'meal-cost-plan', 'small')
+        + btn('Clear comparison', 'meal-cost-clear', 'small quiet') + '</div>' : '')
+      : '<p class="muted">Use ingredient costs and a pickup or delivery total for the same number of servings.</p>')
+    + '</section>';
+}
+
+export function cookOrOrder({status,offers,result,cook,comparison,error,zip,favorites,orders,signedIn,busy,canEdit}) {
   const freshQuotes=freshDiningQuotes(result);
   const restaurants=offers?.restaurants.filter(row=>currentQuote(row))??[];
   const dining=compareCookAndOrder(cook,freshQuotes);
@@ -13,6 +30,7 @@ export function cookOrOrder({status,offers,result,cook,error,zip,favorites,order
     +'<div class="actions">'+btn(busy?'Checking restaurants…':'Find restaurants','dining-search','primary',busy?'disabled':'')
     +btn('Price a home recipe','cook-price')+(canEdit?btn('Plan a restaurant meal','restaurant-plan'):'')+'</div></div>'
     +(error?'<p class="info warn">'+html(error)+'</p>':'')
+    +manualComparison(comparison, canEdit)
     +'<div class="budget-grid"><section class="panel"><h2>Cook at home</h2>'
     +(cook?'<p><strong>'+html(cook.name)+'</strong> · '+cook.servings+' servings</p><p class="micro muted">'
         +html(cook.pantry?'Additional groceries after pantry deductions':'All recipe ingredients')+'</p><p class="results">'
@@ -22,7 +40,9 @@ export function cookOrOrder({status,offers,result,cook,error,zip,favorites,order
     +'</p>'+(dining.options.length&&cook?.verified&&freshQuotes.some(row=>row.verifiedCheckout)
       ?'<p class="info">Lowest complete total in this comparison: '+html(dining.options[0].merchant??'Cook at home')
         +' · '+html(dining.options[0].type)+' · '+usd(dining.options[0].total)+'</p>'
-      :'<p class="muted">Cost comparison is unavailable until both choices have complete verified checkout amounts.</p>')+'</section></div>'
+      :'<p class="muted">'+(status?.providers.length && status.providers.every(row=>!row.enabled)
+        ?'Live restaurant quotes are unavailable. You can compare totals from a menu or checkout above.'
+        :'Live comparisons need verified checkout amounts for both choices.')+'</p>')+'</section></div>'
     +(offers?'<section class="panel results"><h2>Nearby results</h2>'+(restaurants.length?'<ul class="row-list">'+restaurants.map(row=>
       '<li class="list-row"><div class="detail"><strong>'+html(row.name)+'</strong><p class="micro muted">'
       +html([row.category,row.address,row.methods.join(' / '),row.providerName].filter(Boolean).join(' · '))+'</p>'

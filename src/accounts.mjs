@@ -116,6 +116,7 @@ const meal = x => recipe(x) && Number.isInteger(x.day) && x.day >= 0 && x.day < 
 const optionalList = (x, check) => x === undefined || list(x, check);
 function safeDocument(data) {
   const profile = data?.household;
+  const comparison = data?.mealCostComparison;
   return object(data) && object(profile) && Number.isInteger(profile.size) && profile.size >= 1 && profile.size <= 100
     && text(profile.diet) && text(profile.allergies) && (profile.name === undefined || text(profile.name))
     && (data.location == null || object(data.location) && text(data.location.city) && text(data.location.state)
@@ -139,6 +140,9 @@ function safeDocument(data) {
     && optionalList(data.mealRequests, row=>object(row) && text(row.id) && text(row.name) && text(row.requester) && dateKey(row.week))
     && optionalList(data.menuTemplates, row=>object(row) && text(row.id) && text(row.name) && list(row.meals,meal))
     && optionalList(data.watch, row=>stock(row) && text(row.id) && (row.target===null || cents(row.target)))
+    && (comparison == null || object(comparison) && text(comparison.name) && comparison.name.trim().length > 0
+      && comparison.name.length <= 100 && Number.isInteger(comparison.portions) && comparison.portions >= 1
+      && comparison.portions <= 100 && cents(comparison.cook) && cents(comparison.order))
     && optionalList(data.clipped,text);
 }
 export function updateAccount(current, { household, version }) {

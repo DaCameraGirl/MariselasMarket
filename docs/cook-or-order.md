@@ -2,6 +2,8 @@
 
 The local planner, order receipts and household spending work with providers disabled. Restaurant discovery, menu offers and checkout require an operator-recorded agreement and an authorized integration endpoint. The integration dashboard distinguishes disabled providers and last successful retrieval. No marketplace charges are enabled in this build.
 
+**Compare your own prices** uses household-entered ingredient and restaurant checkout totals for the same number of servings. It shows the difference and per-serving costs and can start a planned restaurant meal. The comparison stays in the guest browser or syncs to the signed-in household. These amounts are separate from provider quotes and purchase history.
+
 ## Provider access
 
 | Provider | Access and intended use |

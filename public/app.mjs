@@ -632,6 +632,24 @@ async function shareList(copy) {
   dialog('Copy grocery list', textBox('Grocery list', 'share', text, 'readonly rows="10"'));
 }
 
+function shareApp() {
+  dialog('Share Marisela’s Market', '<p>This link opens the app without sharing your plans or household data.</p>'
+    + field('App link', 'app-link', new URL('/', location.href).href, 'readonly')
+    + '<div class="actions results">' + btn('Copy app link', 'copy-app-link', 'primary') + '</div>');
+}
+
+async function copyAppLink() {
+  const link = modal.querySelector('[name=app-link]');
+  try {
+    await navigator.clipboard.writeText(link.value);
+    report('App link copied.');
+  } catch {
+    link.focus();
+    link.select();
+    report('The app link is selected and ready to copy.');
+  }
+}
+
 function toggle(array, value) {
   const index = array.indexOf(value);
   if (index >= 0) array.splice(index, 1);
@@ -1098,14 +1116,14 @@ function diningRequest(key) {
       }catch(error){dining.error=error.message;}finally{dining.busy=false; render(); void diningStatus();}
     });
 }
-function diningPlan(quote=null, meal=null) {
+function diningPlan(quote=null, meal=null, comparison=null) {
   const current=meal?.restaurant;
   const day=meal?.day ?? 0;
   editor(meal?'Edit restaurant meal':'Plan a restaurant meal','<div class="form-grid">'
-    +field('Restaurant or meal','restaurantName',meal?.name??quote?.restaurant??'','required maxlength="100"')
+    +field('Restaurant or meal','restaurantName',meal?.name??quote?.restaurant??comparison?.name??'','required maxlength="100"')
     +select('Day','day',days,days[day])+select('Meal type','slot',slots,meal?.slot??'Dinner')
     +select('Meal source','method',['Pickup','Delivery','Dine in'],current?.method??quote?.method??'Pickup')
-    +field('People to feed','servings',meal?.servings??state.household.size,'type="number" min="1" max="100" required')
+    +field('People to feed','servings',meal?.servings??comparison?.portions??state.household.size,'type="number" min="1" max="100" required')
     +field('Extra portions for leftovers','extra',current?.extra??quote?.extra??0,'type="number" min="0" max="120" required')+'</div>'
     +textBox('Meal or pickup notes','notes',meal?.instructions??quote?.packs?.map(item=>item.qty+' × '+item.name).join('\n')??'','rows="3" maxlength="1200"')
     +'<p class="muted micro">Planning saves the meal without ordering or adding restaurant items to your grocery list.</p>',
@@ -1119,6 +1137,28 @@ function diningPlan(quote=null, meal=null) {
       else currentWeek().meals.push({id:id(),...values});
       modal.close();save();report('Restaurant meal saved to the week.');
     },meal?btn('Remove meal','meal-remove','quiet danger',attr('id',meal.id)):'');
+}
+function editMealCosts() {
+  const current = state.mealCostComparison;
+  const amount = cents => cents == null ? '' : (cents / 100).toFixed(2);
+  editor('Compare your own prices', '<div class="form-grid">'
+    + field('Meal or restaurant', 'name', current?.name, 'required maxlength="100"')
+    + field('Servings for both options', 'portions', current?.portions ?? state.household.size, 'type="number" required min="1" max="100"')
+    + field('Cooking total in USD', 'cook', amount(current?.cook), 'required inputmode="decimal"')
+    + field('Order total in USD', 'order', amount(current?.order), 'required inputmode="decimal"')
+    + '</div><p class="muted micro">Enter the cost of ingredients you need to buy and the order total including tax, fees and tip. Use 0 if you already have everything to cook.</p>',
+  'Save comparison', data => {
+    const name = tidy(data.get('name'));
+    const portions = asNumber(data, 'portions');
+    const cook = centsFromField(data.get('cook'));
+    const order = centsFromField(data.get('order'));
+    if (!name || !Number.isInteger(portions) || portions < 1 || portions > 100 || cook === null || order === null) {
+      throw new Error('Enter a meal, a serving count and both totals.');
+    }
+    state.mealCostComparison = { name, portions, cook, order };
+    modal.close();
+    save({ priced: false });
+  });
 }
 function diningLink(provider) {
   editor('Link provider account','<p>Continue to the provider’s sign-in page. Marisela’s Market does not receive your provider password.</p>',
@@ -1170,12 +1210,13 @@ function cookView() {
     cook={...draft,open:live,verified:!draft.items.length||Boolean(result),total:draft.items.length?result?.checkoutTotal:null};
     if(!draft.items.length)cook.total=0;
   }
-  return restaurantView.cookOrOrder({...dining,cook,zip:state.location?.zip,favorites:state.restaurantFavorites,
+  return restaurantView.cookOrOrder({...dining,cook,comparison:state.mealCostComparison,zip:state.location?.zip,favorites:state.restaurantFavorites,
     orders:state.receipts.filter(row=>row.type==='restaurant').sort((a,b)=>b.date.localeCompare(a.date)),
     canEdit:!account.email||['owner','editor'].includes(account.role),signedIn:Boolean(account.email)});
 }
 
 const handlers = {
+  'share-app': shareApp, 'copy-app-link': copyAppLink,
   theme: websiteTheme, 'offline-save':()=>offlinePrompt(true), 'offline-open':()=>offlinePrompt(false),
   'offline-remove':()=>confirmAction('Remove the offline copy','Remove this encrypted copy from this device?','Remove copy',removeOffline),
   family:familyPanel,'family-invite':inviteFamily,'family-member':data=>familyPermissions(data.id),
@@ -1183,6 +1224,9 @@ const handlers = {
   'resolve-request':data=>{state.mealRequests=state.mealRequests.filter(row=>row.id!==data.id);modal.close();save({priced:false});},
   'export-account':exportHousehold,'delete-account':deleteHouseholdAccount,
   'dining-search':diningSearch, 'dining-quote':data=>diningRequest(data.id), 'cook-price':homeRecipeQuote,
+  'meal-cost-compare': editMealCosts,
+  'meal-cost-plan': () => diningPlan(null, null, state.mealCostComparison),
+  'meal-cost-clear': () => { state.mealCostComparison = null; save({ priced: false }); },
   'dining-link':data=>diningLink(data.id), 'dining-unlink':async data=>{await api('restaurants/unlink',{provider:data.id});await diningStatus();},
   'restaurant-plan':()=>diningPlan(), 'restaurant-from-quote':data=>{
     const quote=restaurantView.findDiningQuote(dining.result,data.quote);
@@ -1307,7 +1351,7 @@ const writeActions=new Set(['location','household','optimizer','menu','duplicate
   'save-list','saved-add','saved-delete','store-favorite','edit-budget','receipt-add','receipt-edit','receipt-photo',
   'receipt-remove','assign-shopper','resolve-request','suggest-menu','menu-save','menu-delete','menu-apply','pantry-use',
   'watch-add','watch-edit','watch-remove','watch-auto','clip-coupon','bulk-settings','restaurant-plan','restaurant-from-quote',
-  'dining-favorite','dining-unfavorite','dining-record']);
+  'dining-favorite','dining-unfavorite','dining-record','meal-cost-compare','meal-cost-plan','meal-cost-clear']);
 const mutatesHousehold=action=>writeActions.has(action)||/^(?:grocery|recurring|pantry)-(?:add|edit)$/.test(action);
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');

@@ -43,6 +43,12 @@ try {
   const guestStorage = 'mariselas-market.household.v1';
   await page.goto(origin);
   await page.getByText('4 people', { exact:true }).waitFor();
+  await button('Share app').click();
+  assert.equal(await page.getByLabel('App link', { exact:true }).inputValue(), new URL('/', origin).href);
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  await button('Copy app link').click();
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), new URL('/', origin).href);
+  await button('Close').click();
   assert.deepEqual(await (await context.request.get(origin + '/api/account')).json(),
     { email: null, privateMode: true, guestAccess: true });
   assert.equal((await context.request.get(origin + '/api/family/members')).status(), 401);
@@ -79,8 +85,18 @@ try {
   await page.getByLabel('Item name').fill('Guest pantry stock');
   await button('Add item').click();
   await nav('Cook or Order');
-  await button('Plan a restaurant meal').click();
-  await page.getByLabel('Restaurant or meal').fill('Guest restaurant meal');
+  await button('Enter prices').click();
+  await page.getByLabel('Meal or restaurant').fill('Guest restaurant meal');
+  await page.getByLabel('Cooking total in USD').fill('20.50');
+  await page.getByLabel('Order total in USD').fill('34.75');
+  await button('Save comparison').click();
+  await page.getByText('Cooking costs $14.25 less.', { exact:true }).waitFor();
+  await page.getByText('$2.93', { exact:true }).waitFor();
+  await page.reload();
+  await page.getByText('Cooking costs $14.25 less.', { exact:true }).waitFor();
+  await button('Plan this order').click();
+  assert.equal(await page.getByLabel('Restaurant or meal').inputValue(), 'Guest restaurant meal');
+  assert.equal(await page.getByLabel('People to feed').inputValue(), '7');
   await button('Save restaurant meal').click();
   await nav('Meal planner');
   await page.getByRole('button',{name:/^Guest restaurant meal/}).waitFor();
@@ -118,6 +134,7 @@ try {
     await restoredPage.getByText('Guest pantry stock',{exact:true}).waitFor({timeout:10000});
     const synced = await (await restored.request.get(origin + '/api/account')).json();
     assert.equal(synced.household.household.size, 7);
+    assert.deepEqual(synced.household.mealCostComparison, { name:'Guest restaurant meal', portions:7, cook:2050, order:3475 });
     assert.ok(Object.values(synced.household.weeks).some(week => week.manual.some(item => item.name === 'Guest groceries')
       && week.meals.some(meal => meal.name === 'Guest restaurant meal')));
   } finally { await restored.close(); }
@@ -243,7 +260,19 @@ try {
     await mobilePage.reload();
     await mobilePage.getByText('Mobile guest groceries', { exact: true }).waitFor();
     await mobileNav('Cook or Order');
-    await mobileButton('Plan a restaurant meal').waitFor();
+    await mobileButton('Enter prices').click();
+    await mobilePage.getByLabel('Meal or restaurant').fill('Mobile dinner');
+    await mobilePage.getByLabel('Cooking total in USD').fill('0');
+    await mobilePage.getByLabel('Order total in USD').fill('17.90');
+    await mobileButton('Save comparison').click();
+    await mobilePage.getByText('Cooking costs $17.90 less.', { exact:true }).waitFor();
+    await mobileButton('Edit comparison').click();
+    assert.equal(await mobilePage.getByLabel('Cooking total in USD').inputValue(), '0.00');
+    await mobilePage.getByLabel('Cooking total in USD').fill('17.90');
+    await mobileButton('Save comparison').click();
+    await mobilePage.getByText('Both options have the same total.', { exact:true }).waitFor();
+    await mobileButton('Clear comparison').click();
+    await mobileButton('Enter prices').waitFor();
     await mobileButton('Account').click();
     await mobileButton('Sign in').click();
     await mobilePage.getByLabel('Email',{exact:true}).fill(email);
