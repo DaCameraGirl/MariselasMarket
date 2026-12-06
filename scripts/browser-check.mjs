@@ -14,7 +14,7 @@ const email = hosted ? 'review-' + randomUUID() + '@example.test' : 'owner@examp
 const password = hosted ? randomUUID() : 'a-strong-review-only-password';
 const directory=await mkdtemp(join(tmpdir(),'mariselas-browser-'));
 const env={...process.env,MARKET_DB:join(directory,'market.sqlite'),PORT:'0',HOST:'127.0.0.1',
-  MARKET_EDITION:'marisela',MARKET_REQUIRE_ACCOUNT:'true',MARKET_SECURE_COOKIES:'false',MARKET_ORIGIN:'',MARKET_RETAILER_CONFIG:'',
+  MARKET_EDITION:'marisela',MARKET_REQUIRE_ACCOUNT:'true',MARKET_ALLOW_GUESTS:'true',MARKET_SECURE_COOKIES:'false',MARKET_ORIGIN:'',MARKET_RETAILER_CONFIG:'',
   MARKET_RESTAURANT_CONFIG:''};
 const invite=hosted ? process.env.MARKET_REVIEW_INVITE
   : execFileSync(process.execPath,['src/invite.mjs'],{encoding:'utf8',env}).trim().split(' ').at(-1);
@@ -39,23 +39,17 @@ try {
   const button=name=>page.getByRole('button',{name,exact:true});
   const heading=name=>page.getByRole('heading',{name,exact:true}).waitFor();
   const nav=name=>page.locator('nav').getByRole('link',{name,exact:true}).click();
+  const sessionName = hosted ? '__Host-market_session' : 'market_session';
+  const guestStorage = 'mariselas-market.household.v1';
   await page.goto(origin);
-  await heading('Marisela’s Market');
+  await page.getByText('4 people', { exact:true }).waitFor();
+  assert.deepEqual(await (await context.request.get(origin + '/api/account')).json(),
+    { email: null, privateMode: true, guestAccess: true });
+  assert.equal((await context.request.get(origin + '/api/family/members')).status(), 401);
+  assert.equal((await context.request.post(origin + '/api/account/save', { data: {} })).status(), 401);
+  assert.equal((await context.request.get(origin + '/api/location?zip=45202')).status(), 200);
+  assert.equal((await context.request.get(origin + '/api/restaurants/status')).status(), 200);
   if (hosted) {
-    assert.deepEqual(await (await context.request.get(origin + '/api/account')).json(), { email: null, privateMode: true });
-    for (const path of ['/api/family/members', '/api/location?zip=45202', '/api/integrations', '/api/restaurants/status']) {
-      assert.equal((await context.request.get(origin + path)).status(), 401, path);
-    }
-  }
-  await button('Create account').click();
-  await page.getByLabel('Email',{exact:true}).fill(email);
-  await page.getByLabel('Password',{exact:true}).fill(password);
-  await page.getByLabel('One-time invitation',{exact:true}).fill(invite);
-  await button('Create household account').click();
-  await button('My account').waitFor();
-  if (hosted) {
-    const cookie = (await context.cookies(origin)).find(item => item.name === '__Host-market_session');
-    assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Lax');
     const integrations = await (await context.request.get(origin + '/api/integrations')).json();
     assert.ok(integrations.retailers.length && integrations.retailers.every(row => row.enabled === false));
     const prices = await context.request.post(origin + '/api/prices', { data: {
@@ -64,6 +58,9 @@ try {
     assert.equal(prices.status(), 200, await prices.text());
     assert.deepEqual((await prices.json()).offers, []);
   }
+  await button('Household settings').click();
+  await page.getByLabel('Household size').fill('7');
+  await button('Save household').click();
   await page.getByText('7 people',{exact:true}).waitFor();
   await nav('Meal planner');
   await button('Suggest my week').click();
@@ -73,6 +70,58 @@ try {
   await button('Add suggested meals').click();
   await button('Reusable menus').click(); await button('Save current week as menu').click();
   await page.getByLabel('Menu name').fill('Our school week'); await button('Save menu').click();
+  await nav('Grocery list');
+  await button('Add grocery item').click();
+  await page.getByLabel('Item name').fill('Guest groceries');
+  await button('Add item').click();
+  await nav('Pantry');
+  await button('Add pantry item').click();
+  await page.getByLabel('Item name').fill('Guest pantry stock');
+  await button('Add item').click();
+  await nav('Cook or Order');
+  await button('Plan a restaurant meal').click();
+  await page.getByLabel('Restaurant or meal').fill('Guest restaurant meal');
+  await button('Save restaurant meal').click();
+  await nav('Meal planner');
+  await page.getByRole('button',{name:/^Guest restaurant meal/}).waitFor();
+  await page.reload();
+  await page.getByRole('button',{name:/^Guest restaurant meal/}).waitFor();
+  await nav('Grocery list');
+  await page.getByText('Guest groceries',{exact:true}).waitFor();
+  await nav('Pantry');
+  await page.getByText('Guest pantry stock',{exact:true}).waitFor();
+  const localDraft = await page.evaluate(key => localStorage.getItem(key), guestStorage);
+
+  await button('Account').click();
+  await button('Create account').click();
+  await page.getByLabel('Email',{exact:true}).fill(email);
+  await page.getByLabel('Password',{exact:true}).fill(password);
+  await page.getByLabel('One-time invitation',{exact:true}).fill(invite);
+  assert.ok(await page.getByLabel('Copy my guest plans and preferences to my new household').isChecked());
+  assert.equal(await page.getByLabel('Keep me signed in').isChecked(), false);
+  await page.getByLabel('Keep me signed in').check();
+  const [copied] = await Promise.all([
+    page.waitForResponse(response => response.url().endsWith('/api/account/save')),
+    button('Create household account').click(),
+  ]);
+  assert.equal(copied.status(), 200, await copied.text());
+  await button('My account').waitFor();
+  const cookie = (await context.cookies(origin)).find(item => item.name === sessionName);
+  assert.ok(cookie?.httpOnly && cookie.secure === Boolean(hosted) && cookie.sameSite === 'Lax');
+  assert.ok(cookie.expires > Date.now() / 1000 + 29 * 24 * 60 * 60);
+  assert.equal(await page.evaluate(key => localStorage.getItem(key), guestStorage), localDraft);
+  const restored = await browser.newContext({ storageState: { cookies: [cookie], origins: [] } });
+  try {
+    const restoredPage = await restored.newPage();
+    await restoredPage.goto(origin + '/#pantry');
+    await restoredPage.getByRole('button',{name:'My account'}).waitFor({timeout:10000});
+    await restoredPage.getByText('Guest pantry stock',{exact:true}).waitFor({timeout:10000});
+    const synced = await (await restored.request.get(origin + '/api/account')).json();
+    assert.equal(synced.household.household.size, 7);
+    assert.ok(Object.values(synced.household.weeks).some(week => week.manual.some(item => item.name === 'Guest groceries')
+      && week.meals.some(meal => meal.name === 'Guest restaurant meal')));
+  } finally { await restored.close(); }
+
   await nav('Budget');
   await button('Scan receipt').click();
   await page.locator('input[data-image=receipt]').last().setInputFiles('test/fixtures/receipt.png');
@@ -100,7 +149,7 @@ try {
   await page.evaluate(async()=>await navigator.serviceWorker.ready);
   await context.setOffline(true);
   await page.reload({waitUntil:'domcontentloaded'});
-  await button('Open offline copy').click();
+  await page.locator('footer').getByRole('button',{name:'Offline copy',exact:true}).click();
   await page.getByLabel('Offline passphrase').fill('long test offline phrase');
   await button('Unlock copy').click();
   await heading('Offline menu and shopping list');
@@ -181,26 +230,55 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   assert.deepEqual(photoUploads,[]);
   assert.deepEqual(errors,[]);
-  if (hosted) {
-    const mobile = await browser.newContext({ ...devices['Pixel 7'] });
+  const mobile = await browser.newContext({ ...devices['Pixel 7'] });
+  try {
     const mobilePage = await mobile.newPage();
-    await mobilePage.goto(origin);
-    const signIn = await mobile.request.post(origin + '/api/account/login', { data: { email, password } });
+    mobilePage.setDefaultTimeout(12000);
+    const mobileButton = name => mobilePage.getByRole('button', { name, exact: true });
+    const mobileNav = name => mobilePage.locator('nav').getByRole('link', { name, exact: true }).click();
+    await mobilePage.goto(origin + '/#grocery');
+    await mobileButton('Add grocery item').click();
+    await mobilePage.getByLabel('Item name').fill('Mobile guest groceries');
+    await mobileButton('Add item').click();
+    await mobilePage.reload();
+    await mobilePage.getByText('Mobile guest groceries', { exact: true }).waitFor();
+    await mobileNav('Cook or Order');
+    await mobileButton('Plan a restaurant meal').waitFor();
+    await mobileButton('Account').click();
+    await mobileButton('Sign in').click();
+    await mobilePage.getByLabel('Email',{exact:true}).fill(email);
+    await mobilePage.getByLabel('Password',{exact:true}).fill(password);
+    const [signedIn] = await Promise.all([
+      mobilePage.waitForResponse(response => response.url().endsWith('/api/account/login')),
+      mobileButton('Sign in').click(),
+    ]);
+    assert.equal(signedIn.status(), 200);
+    const signedInCookie = (await mobile.cookies(origin)).find(item => item.name === sessionName);
+    assert.equal(signedInCookie.expires, -1);
+    const signIn = await mobile.request.get(origin + '/api/account');
     assert.equal(signIn.status(), 200, await signIn.text());
     const { household } = await signIn.json();
     assert.ok(household.pantry.some(item => item.name === 'Tissue box'));
     assert.ok(household.receipts.some(item => item.store === 'Sample Family Market' && item.total === 1873));
-    await mobilePage.reload();
-    await mobilePage.locator('nav').getByRole('link', { name: 'Cook or Order', exact: true }).click();
+    await mobileButton('My account').waitFor();
     await mobilePage.getByRole('heading', { name: 'Cook or Order', exact: true }).waitFor();
     assert.equal(await mobilePage.evaluate(() => isSecureContext), true);
     await mobilePage.waitForFunction(() => Boolean(navigator.serviceWorker.controller), { timeout: 15000 });
     const manifest = await (await mobile.request.get(origin + '/manifest.webmanifest')).json();
     assert.equal(manifest.display, 'standalone');
     assert.equal((await mobile.request.get(origin + '/api/family/members')).status(), 200);
-    await mobile.close();
-  }
-  console.log('Desktop and phone browser checks passed, including receipt OCR, barcode, encrypted offline lists, and Cook or Order.');
+    await mobileButton('My account').click();
+    await mobileButton('Sign out').click();
+    await mobileButton('Account').waitFor();
+    await mobileNav('Grocery list');
+    await mobilePage.getByText('Mobile guest groceries', { exact: true }).waitFor();
+    assert.equal(await mobilePage.getByText('Guest groceries', { exact: true }).count(), 0);
+    assert.equal((await mobile.request.get(origin + '/api/family/members')).status(), 401);
+    assert.equal((await (await mobile.request.get(origin + '/api/account', {
+      headers: { Cookie: sessionName + '=' + signedInCookie.value },
+    })).json()).email, null);
+  } finally { await mobile.close(); }
+  console.log('Desktop and phone checks passed for guest plans, account upgrade, both session choices, OCR, and the offline PWA.');
 } finally {
   if (hosted && context) {
     const account = await context.request.get(origin + '/api/account');

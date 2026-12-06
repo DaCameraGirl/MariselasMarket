@@ -82,7 +82,8 @@ test('budgets use actual receipts and independent Monday and calendar-month boun
 test('invited household authentication, private API, revision conflict and sign out', async t => {
   const dir = await mkdtemp(join(tmpdir(), 'market-account-test-'));
   const env = { ...process.env, PORT: '0', HOST: '127.0.0.1', MARKET_ORIGIN: '', MARKET_RETAILER_CONFIG: '',
-    MARKET_DB: join(dir, 'market.sqlite'), MARKET_REQUIRE_ACCOUNT: 'true', MARKET_SECURE_COOKIES: 'false', MARKET_EDITION: 'standard' };
+    MARKET_DB: join(dir, 'market.sqlite'), MARKET_REQUIRE_ACCOUNT: 'true', MARKET_ALLOW_GUESTS: 'false',
+    MARKET_SECURE_COOKIES: 'false', MARKET_EDITION: 'standard' };
   const invite = () => execFileSync(process.execPath, ['src/invite.mjs'], { env, encoding: 'utf8' }).trim().split(' ').at(-1);
   const server = spawn(process.execPath, ['src/server.mjs'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(async () => {
@@ -101,6 +102,7 @@ test('invited household authentication, private API, revision conflict and sign 
   const registered = await post('account/register', { ...credentials, invite: token });
   const cookie = registered.headers.get('set-cookie').split(';')[0];
   assert.match(registered.headers.get('set-cookie'), /HttpOnly; SameSite=Lax/);
+  assert.doesNotMatch(registered.headers.get('set-cookie'), /Max-Age|Expires/i);
   assert.equal((await registered.json()).defaults.size, 4);
   assert.equal((await post('account/register', { ...credentials, email: 'other@example.test', invite: token })).status, 400);
   const listing = await (await request('integrations', { headers: { Cookie: cookie } })).json();
@@ -132,6 +134,14 @@ test('invited household authentication, private API, revision conflict and sign 
   assert.equal((await post('family/check',{week,id:itemKey(supplies[0]),checked:false},shopperCookie)).status,403);
   assert.equal((await post('family/delete-account',{ password:credentials.password },shopperCookie)).status,200);
   assert.equal((await request('integrations',{headers:{Cookie:shopperCookie}})).status,401);
-  assert.equal((await post('account/logout', {}, cookie)).status, 200);
+  const remembered = await post('account/login', { ...credentials, remember: true }, cookie);
+  assert.equal(remembered.status, 200);
+  assert.match(remembered.headers.get('set-cookie'), /Max-Age=2592000/);
+  const rememberedCookie = remembered.headers.get('set-cookie').split(';')[0];
+  assert.notEqual(rememberedCookie, cookie);
   assert.equal((await request('integrations', { headers: { Cookie: cookie } })).status, 401);
+  const signedOut = await post('account/logout', {}, rememberedCookie);
+  assert.equal(signedOut.status, 200);
+  assert.match(signedOut.headers.get('set-cookie'), /Max-Age=0/);
+  assert.equal((await request('family/members', { headers: { Cookie: rememberedCookie } })).status, 401);
 });

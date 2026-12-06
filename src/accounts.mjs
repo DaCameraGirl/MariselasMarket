@@ -9,10 +9,12 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const secret = () => randomBytes(32).toString('base64url');
 const secure = process.env.MARKET_SECURE_COOKIES === 'true';
 export const privateMode = process.env.MARKET_REQUIRE_ACCOUNT === 'true';
+export const guestAccess = !privateMode || process.env.MARKET_ALLOW_GUESTS === 'true';
 const defaults = process.env.MARKET_EDITION === 'standard' ? { name: '', size: 4, diet: '', allergies: '' }
   : { name: 'Marisela’s household', size: 7, diet: '', allergies: '' };
 const cookie = secure ? '__Host-market_session' : 'market_session';
-const lifetime = 7 * 24 * 60 * 60;
+const sessionLifetime = 24 * 60 * 60;
+const rememberedLifetime = 30 * sessionLifetime;
 const err = (status, message) => Object.assign(new Error(message), { status });
 const member = prepareStatement('SELECT id, email, password FROM members WHERE email=?');
 const sessionRecord = prepareStatement(`SELECT actor.id, actor.email, owner.id ownerId, owner.household, owner.version,
@@ -35,13 +37,15 @@ export function session(req) {
   return row ? { ...row, hash: hash(token) } : null;
 }
 function setCookie(res, token, age) {
-  res.setHeader('Set-Cookie', cookie + '=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + age + (secure ? '; Secure' : ''));
+  res.setHeader('Set-Cookie', cookie + '=' + token + '; Path=/; HttpOnly; SameSite=Lax'
+    + (age === undefined ? '' : '; Max-Age=' + age) + (secure ? '; Secure' : ''));
 }
-function login(res, memberId, previous) {
+function login(res, memberId, previous, remember) {
   db.prepare('DELETE FROM sessions WHERE expires<=? OR hash=?').run(Date.now(), previous?.hash ?? '');
   const token = secret();
+  const lifetime = remember ? rememberedLifetime : sessionLifetime;
   db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(hash(token), memberId, Date.now() + lifetime * 1000);
-  setCookie(res, token, lifetime);
+  setCookie(res, token, remember ? lifetime : undefined);
 }
 export function logout(req, res) {
   const current = session(req);
@@ -55,6 +59,7 @@ export async function authenticate(req, res, body, register = false) {
     throw err(400, 'Enter a valid email and a password of 12–128 characters.');
   }
   const existing = member.get(email);
+  const remember = body.remember === true;
   if (register) {
     const invite = typeof body.invite === 'string' && /^[\w-]{43}$/.test(body.invite) ? hash(body.invite) : '';
     const family = db.prepare('SELECT owner, role FROM family_invites WHERE hash=? AND expires>?').get(invite, Date.now());
@@ -76,14 +81,14 @@ export async function authenticate(req, res, body, register = false) {
       if (family) db.prepare('INSERT INTO family_links VALUES (?,?,?)').run(id, family.owner, family.role);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
-    login(res, id, session(req));
+    login(res, id, session(req), remember);
     return loadAccount(id);
   }
   const [salt, valid] = existing?.password.split(':') ?? ['00000000000000000000000000000000', '0'.repeat(128)];
   if (!timingSafeEqual(await derive(password, salt, 64), Buffer.from(valid, 'hex')) || !existing) {
     throw err(401, 'Email or password is incorrect.');
   }
-  login(res, existing.id, session(req));
+  login(res, existing.id, session(req), remember);
   return loadAccount(existing.id);
 }
 
@@ -94,8 +99,8 @@ function loadAccount(actor) {
 }
 export function accountInfo(current) {
   return current ? { email: current.email, version: current.version, role: current.role,
-    household: current.household ? JSON.parse(current.household) : null, privateMode, defaults }
-    : { email: null, privateMode, ...(privateMode ? {} : { defaults }) };
+    household: current.household ? JSON.parse(current.household) : null, privateMode, guestAccess, defaults }
+    : { email: null, privateMode, guestAccess, ...(privateMode ? {} : { defaults }) };
 }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);

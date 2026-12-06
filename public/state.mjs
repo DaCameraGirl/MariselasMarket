@@ -12,13 +12,15 @@ export const fresh = (profile = defaultMarketProfile) => ({
   watch: [], watchAuto:false, clipped: [], restaurantFavorites: [], bulkSettings: { line: '', weekly: null, weeks: null, maxPacks: null, annual: null },
 });
 let storageIssue = false;
-export function guestState() {
+export function guestState(profile) {
+  const defaults = fresh(profile);
   try {
     const value = JSON.parse(localStorage.getItem(storageKey));
-    return value && typeof value === 'object' ? { ...fresh(), ...value, budgets: { ...fresh().budgets, ...value.budgets } } : fresh();
+    return value && typeof value === 'object' && !Array.isArray(value)
+      ? { ...defaults, ...value, budgets: { ...defaults.budgets, ...value.budgets } } : defaults;
   } catch {
     storageIssue = true;
-    return fresh();
+    return defaults;
   }
 }
 export const state = guestState();

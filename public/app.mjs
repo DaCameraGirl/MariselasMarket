@@ -25,7 +25,9 @@ let family = [], syncingChecklist = false, refreshingAccount = false;
 let theme = 'system';
 try { theme = localStorage.getItem('mariselas-market.theme') || 'system'; } catch {}
 document.documentElement.dataset.theme = theme;
-let account = { email: null, privateMode: true, version: 0 };
+const guestAccessKey = 'mariselas-market.guest-access';
+let account = { email: null, guestAccess: false, privateMode: true, version: 0 };
+let guestDefaults;
 let accountReady = false;
 let pendingSave = null;
 let syncing = null;
@@ -50,6 +52,7 @@ const currentList = () => listFor(currentWeek());
 const unchecked = () => currentList().filter(item => !currentWeek().checked[item.id]);
 const asNumber = (data, field) => Number(data.get(field));
 const checked = (condition) => condition ? ' checked' : '';
+const canExplore = () => accountReady && (account.guestAccess || Boolean(account.email));
 
 function report(message) {
   clearTimeout(timer);
@@ -74,7 +77,7 @@ function render() {
     integrations: () => view.integrations(integrationData, integrationsError),
   };
   $('#account-button').textContent = account.email ? 'My account' : 'Account';
-  if (!accountReady || account.privateMode && !account.email) {
+  if (!canExplore()) {
     main.innerHTML = '<section class="panel"><h1>Marisela’s Market</h1><p class="muted">'
       + (accountReady ? 'Sign in with an invited household account to open the private market.' : 'Opening your market…') + '</p>'
       + (accountReady ? '<div class="actions results">' + btn('Sign in', 'signin', 'primary') + btn('Create account', 'register')
@@ -105,7 +108,7 @@ function save({ priced = true } = {}) {
   if (account.email) {
     pendingSave = structuredClone(state);
     if (!syncError) void flushAccount();
-  } else if (accountReady && !account.privateMode) persist();
+  } else if (canExplore()) persist();
   render();
 }
 async function flushAccount() {
@@ -133,13 +136,12 @@ async function flushAccount() {
   return syncing;
 }
 function activateAccount(info) {
-  account = info;
+  account = { ...info, guestAccess: info.guestAccess ?? !info.privateMode };
   accountReady = true;
-  try { localStorage.setItem('mariselas-market.private', String(info.privateMode)); } catch {}
-  const hasDraft = !account.email && hasGuestData();
+  try { localStorage.setItem(guestAccessKey, String(account.guestAccess)); } catch {}
+  if (!account.email) guestDefaults = info.defaults;
   if (account.email) replaceState(info.household, info.defaults);
-  else if (!hasDraft) replaceState(null, info.defaults);
-  else replaceState(guestState(), info.defaults);
+  else replaceState(guestState(guestDefaults), guestDefaults);
   pendingSave = null;
   syncError = '';
   market.discovery = null;
@@ -152,33 +154,55 @@ function activateAccount(info) {
   invalidatePrices();
   render();
 }
+function activateGuest() {
+  activateAccount({ email: null, guestAccess: account.guestAccess, privateMode: account.privateMode, defaults: guestDefaults });
+  updateStatus();
+  loadDestination();
+}
 function credentials(register = false) {
+  if (!accountReady || account.email) return;
   const title = register ? 'Create household account' : 'Sign in';
+  const canCopy = register && hasGuestData();
   editor(title, field('Email', 'email', '', 'type="email" required maxlength="254" autocomplete="email"')
     + field('Password', 'password', '', 'type="password" required minlength="12" maxlength="128" autocomplete="'
       + (register ? 'new-password' : 'current-password') + '"')
-    + (register ? field('One-time invitation', 'invite', '', 'required maxlength="43" autocomplete="off"') : ''),
+    + (register ? field('One-time invitation', 'invite', '', 'required maxlength="43" autocomplete="off"') : '')
+    + (canCopy ? check('Copy my guest plans and preferences to my new household', 'copy-guest', true)
+      + '<p class="muted micro">A family invitation joins an existing household. Your guest plans stay on this device.</p>' : '')
+    + check('Keep me signed in', 'remember', false)
+    + '<p class="muted micro">Choose this on a trusted device to stay signed in for up to 30 days.</p>',
   title, async data => {
-    const info = await api('account/' + (register ? 'register' : 'login'), Object.fromEntries(data));
+    const credentials = { email: data.get('email'), password: data.get('password'), remember: data.has('remember') };
+    if (register) credentials.invite = data.get('invite');
+    const draft = canCopy && data.has('copy-guest') ? guestState(guestDefaults) : null;
+    const info = await api('account/' + (register ? 'register' : 'login'), credentials);
     modal.close();
     activateAccount(info);
     updateStatus();
     loadDestination();
-    if (!info.household && hasGuestData()) report('You can import your previous local household from My account.');
+    if (draft && info.role === 'owner' && info.version === 0) {
+      replaceState(draft, info.defaults);
+      save();
+      await flushAccount();
+    } else if (draft && info.role !== 'owner') report('Your guest plans are still on this device. Sign out to use them.');
+    else if (!info.household && info.role === 'owner' && hasGuestData()) report('You can import your guest plans from My account.');
   });
 }
 function openAccount() {
+  if (!accountReady) return;
   if (!account.email) {
-    dialog('Your household account', '<p class="muted">Sign in to keep your lists, budgets and meal plans across devices.</p><div class="actions results">'
+    dialog(account.guestAccess ? 'Guest mode' : 'Your household account',
+      (account.guestAccess ? '<p>Your guest plans and preferences are saved on this device.</p>' : '')
+      + '<p class="muted">Use an invited household account to sync across devices and share with your family.</p><div class="actions results">'
       + btn('Sign in', 'signin', 'primary') + btn('Create account', 'register')
-      + (!account.privateMode ? btn('Export local household','export-account','small') : '') + '</div>');
+      + (account.guestAccess ? btn('Export local household','export-account','small') : '') + '</div>');
     return;
   }
   dialog('My account', '<p>' + html(account.email) + '</p><div class="actions results">'
     + btn('Household profile', 'household', 'small') + btn('Sign out', 'signout', 'small')
     + btn('Family sharing', 'family', 'small') + btn('Export my data', 'export-account', 'small')
     + btn('Save offline copy', 'offline-save', 'small') + btn('Delete my account', 'delete-account', 'small danger')
-    + (!account.household && hasGuestData() && account.version === 0 && !pendingSave
+    + (account.role === 'owner' && !account.household && hasGuestData() && account.version === 0 && !pendingSave && !syncing
       ? btn('Import local household', 'import-guest', 'small') : '') + '</div>');
 }
 async function signout() {
@@ -186,8 +210,7 @@ async function signout() {
   if (pendingSave) throw new Error('Resolve the unsaved household changes before signing out.');
   await api('account/logout', {});
   modal.close();
-  activateAccount(await api('account'));
-  updateStatus();
+  activateGuest();
 }
 function field(label, name, value = '', attributes = '') {
   return '<label>' + html(label) + '<input name="' + name + '" value="' + html(value) + '" ' + attributes + '></label>';
@@ -1001,7 +1024,7 @@ function deleteHouseholdAccount() {
   editor('Delete my account','<p>'+(account.role==='owner'?'This permanently deletes this account and the shared household’s saved data.':'This removes your account from family sharing.')+'</p>'
     +field('Confirm with your password','password','','type="password" required maxlength="128" autocomplete="current-password"'),'Delete account',async data=>{
       await api('family/delete-account',{password:data.get('password')});
-      modal.close();activateAccount(await api('account'));updateStatus();
+      modal.close();activateGuest();
     });
 }
 async function refreshShared() {
@@ -1019,7 +1042,7 @@ async function refreshShared() {
 }
 setInterval(refreshShared,2500);
 setInterval(()=>{
-  if(state.watchAuto && !document.hidden && accountReady && (!account.privateMode||account.email)) checkWatched(true).catch(()=>{});
+  if(state.watchAuto && !document.hidden && canExplore()) checkWatched(true).catch(()=>{});
 },30*60_000);
 
 async function diningStatus() {
@@ -1217,8 +1240,8 @@ const handlers = {
   'receipt-remove': data => confirmAction('Delete receipt', 'Delete this receipt from spending and purchase history? Pantry stock remains recorded separately.',
     'Delete receipt', () => { state.receipts = state.receipts.filter(row => row.id !== data.id); save({ priced: false }); }),
   'import-guest': () => confirmAction('Import your local household', 'Copy the browser’s existing household into this new account?', 'Import household', () => {
-    if (account.version !== 0) throw new Error('The account already has saved household data.');
-    replaceState(guestState(), account.defaults);
+    if (account.role !== 'owner' || account.version !== 0 || pendingSave || syncing) throw new Error('Guest plans can only be copied into an empty household you own.');
+    replaceState(guestState(guestDefaults), account.defaults);
     save();
   }),
   'install-market': async () => {
@@ -1343,14 +1366,14 @@ window.addEventListener('hashchange', () => {
   window.scrollTo(0, 0);
 });
 function loadDestination() {
-  if (!accountReady || account.privateMode && !account.email) return;
+  if (!canExplore()) return;
   if (['integrations','basket'].includes(route())) loadIntegrations();
   if (route()==='safety') loadRecalls();
   if (route()==='savings'&&state.location) loadPromotions();
   if (route()==='cook-order') diningStatus();
 }
 function updateStatus() {
-  if (account.privateMode && !account.email) return;
+  if (!canExplore()) return;
   api('status').then(status => {
     market.status = status;
     if (route() === 'basket') render();
@@ -1365,10 +1388,13 @@ api('account').then(info => {
   updateStatus();
   loadDestination();
 }).catch(() => {
-  let locked = true;
-  try { locked = localStorage.getItem('mariselas-market.private') !== 'false'; } catch {}
+  let storedGuestAccess = false;
+  try {
+    storedGuestAccess = (localStorage.getItem(guestAccessKey)
+      ?? String(localStorage.getItem('mariselas-market.private') === 'false')) === 'true';
+  } catch {}
   accountReady = true;
-  account.privateMode = locked;
+  account.guestAccess = storedGuestAccess;
   render();
   report('The market server is offline.');
 });

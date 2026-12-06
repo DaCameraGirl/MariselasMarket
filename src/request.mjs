@@ -5,7 +5,7 @@ import { getRecalls } from './recalls.mjs';
 import { importRecipeLink } from './recipe-import.mjs';
 import { discoverDining, quoteDining, restaurantStatus, releaseCheckout, cuisines } from './restaurants.mjs';
 import { startRestaurantLink, completeRestaurantLink, restaurantAccountLinks, unlinkRestaurant } from './restaurant-oauth.mjs';
-import { accountInfo, authenticate, logout, privateMode, session, updateAccount,
+import { accountInfo, authenticate, guestAccess, logout, privateMode, session, updateAccount,
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
@@ -182,7 +182,7 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
           }
         }
       }
-      if (privateMode && !user) throw new HttpError(401, 'Sign in for private review.');
+      if (!guestAccess && !user) throw new HttpError(401, 'Sign in for private review.');
       if (url.pathname.startsWith('/api/restaurants/')) {
         const action=url.pathname.split('/').at(-1);
         if (req.method==='GET' && action==='status') return reply(res,200,{providers:restaurantStatus(), linked:restaurantAccountLinks(user)});
