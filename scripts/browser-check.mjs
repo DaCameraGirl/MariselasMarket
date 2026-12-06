@@ -4,22 +4,32 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { spawn, execFileSync } from 'node:child_process';
-import { chromium } from 'playwright';
+import { chromium, devices } from 'playwright';
 
+const hosted = process.env.MARKET_REVIEW_URL;
+if (hosted && !process.env.MARKET_REVIEW_INVITE) throw new Error('Set MARKET_REVIEW_INVITE for the hosted check.');
+const email = hosted ? 'review-' + randomUUID() + '@example.test' : 'owner@example.test';
+const password = hosted ? randomUUID() : 'a-strong-review-only-password';
 const directory=await mkdtemp(join(tmpdir(),'mariselas-browser-'));
 const env={...process.env,MARKET_DB:join(directory,'market.sqlite'),PORT:'0',HOST:'127.0.0.1',
   MARKET_EDITION:'marisela',MARKET_REQUIRE_ACCOUNT:'true',MARKET_SECURE_COOKIES:'false',MARKET_ORIGIN:'',MARKET_RETAILER_CONFIG:'',
   MARKET_RESTAURANT_CONFIG:''};
-const invite=execFileSync(process.execPath,['src/invite.mjs'],{encoding:'utf8',env}).trim().split(' ').at(-1);
-const server=spawn(process.execPath,['src/server.mjs'],{env,stdio:['ignore','pipe','inherit']});
+const invite=hosted ? process.env.MARKET_REVIEW_INVITE
+  : execFileSync(process.execPath,['src/invite.mjs'],{encoding:'utf8',env}).trim().split(' ').at(-1);
+const server=hosted ? null : spawn(process.execPath,['src/server.mjs'],{env,stdio:['ignore','pipe','inherit']});
 let browser;
+let context;
+let origin = hosted;
 try {
-  const [log]=await once(server.stdout,'data');
-  const origin=String(log).match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  if (server) {
+    const [log]=await once(server.stdout,'data');
+    origin=String(log).match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  }
   const chrome='C:/Program Files/Google/Chrome/Application/chrome.exe';
   browser=await chromium.launch({executablePath:process.env.MARKET_BROWSER_PATH || (existsSync(chrome)?chrome:undefined),headless:true});
-  const context=await browser.newContext({viewport:{width:1450,height:1000}});
+  context=await browser.newContext({viewport:{width:1450,height:1000}});
   const page=await context.newPage();
   page.setDefaultTimeout(9000);
   const errors=[];
@@ -31,12 +41,29 @@ try {
   const nav=name=>page.locator('nav').getByRole('link',{name,exact:true}).click();
   await page.goto(origin);
   await heading('Marisela’s Market');
+  if (hosted) {
+    assert.deepEqual(await (await context.request.get(origin + '/api/account')).json(), { email: null, privateMode: true });
+    for (const path of ['/api/family/members', '/api/location?zip=45202', '/api/integrations', '/api/restaurants/status']) {
+      assert.equal((await context.request.get(origin + path)).status(), 401, path);
+    }
+  }
   await button('Create account').click();
-  await page.getByLabel('Email',{exact:true}).fill('owner@example.test');
-  await page.getByLabel('Password',{exact:true}).fill('a-strong-review-only-password');
+  await page.getByLabel('Email',{exact:true}).fill(email);
+  await page.getByLabel('Password',{exact:true}).fill(password);
   await page.getByLabel('One-time invitation',{exact:true}).fill(invite);
   await button('Create household account').click();
   await button('My account').waitFor();
+  if (hosted) {
+    const cookie = (await context.cookies(origin)).find(item => item.name === '__Host-market_session');
+    assert.ok(cookie?.secure && cookie.httpOnly && cookie.sameSite === 'Lax');
+    const integrations = await (await context.request.get(origin + '/api/integrations')).json();
+    assert.ok(integrations.retailers.length && integrations.retailers.every(row => row.enabled === false));
+    const prices = await context.request.post(origin + '/api/prices', { data: {
+      zip: '45202', radius: 10, items: [{id: 'rice', name: 'Rice', qty: 1, unit: 'lb'}],
+    } });
+    assert.equal(prices.status(), 200, await prices.text());
+    assert.deepEqual((await prices.json()).offers, []);
+  }
   await page.getByText('7 people',{exact:true}).waitFor();
   await nav('Meal planner');
   await button('Suggest my week').click();
@@ -91,6 +118,7 @@ try {
   await page.getByLabel('Category',{exact:true}).selectOption('Pizza');
   await button('Search nearby').click();
   await page.getByText('No authorized restaurants were returned',{exact:false}).waitFor();
+  if (!hosted) {
   const stamp=new Date().toISOString(), expiry=new Date(Date.now()+5*60_000).toISOString();
   const merchant={id:'fixture',provider:'direct',providerName:'Fixture provider',name:'Fixture family restaurant',
     address:'Test city',zip:'45202',methods:['Pickup'],sourceUrl:'https://fixture.invalid/menu',retrievedAt:stamp,expiresAt:expiry};
@@ -118,6 +146,7 @@ try {
   await Promise.all([page.waitForResponse(r=>r.url().endsWith('restaurants/checkout')),button('Open provider checkout').click()]);
   assert.equal(checkoutCount,1);
   await button('Close').click();
+  }
   await button('Plan a restaurant meal').click();
   await page.getByLabel('Restaurant or meal').fill('Family pizza night');
   assert.equal(await page.getByLabel('People to feed').inputValue(),'7');
@@ -152,9 +181,34 @@ try {
   assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
   assert.deepEqual(photoUploads,[]);
   assert.deepEqual(errors,[]);
+  if (hosted) {
+    const mobile = await browser.newContext({ ...devices['Pixel 7'] });
+    const mobilePage = await mobile.newPage();
+    await mobilePage.goto(origin);
+    const signIn = await mobile.request.post(origin + '/api/account/login', { data: { email, password } });
+    assert.equal(signIn.status(), 200, await signIn.text());
+    const { household } = await signIn.json();
+    assert.ok(household.pantry.some(item => item.name === 'Tissue box'));
+    assert.ok(household.receipts.some(item => item.store === 'Sample Family Market' && item.total === 1873));
+    await mobilePage.goto(origin + '/#cook-order');
+    await mobilePage.getByRole('heading', { name: 'Cook or Order', exact: true }).waitFor();
+    assert.equal(await mobilePage.evaluate(() => isSecureContext), true);
+    await mobilePage.evaluate(async () => { await navigator.serviceWorker.ready; });
+    const manifest = await (await mobile.request.get(origin + '/manifest.webmanifest')).json();
+    assert.equal(manifest.display, 'standalone');
+    assert.equal((await mobile.request.get(origin + '/api/family/members')).status(), 200);
+    await mobile.close();
+  }
   console.log('Desktop and phone browser checks passed, including receipt OCR, barcode, encrypted offline lists, and Cook or Order.');
 } finally {
+  if (hosted && context) {
+    const account = await context.request.get(origin + '/api/account');
+    if ((await account.json()).email === email) {
+      const removal = await context.request.post(origin + '/api/family/delete-account', { data: { password } });
+      assert.equal(removal.status(), 200, await removal.text());
+    }
+  }
   await browser?.close();
-  if(server.exitCode===null&&server.signalCode===null){server.kill();await once(server,'exit');}
+  if(server && server.exitCode===null&&server.signalCode===null){server.kill();await once(server,'exit');}
   await rm(directory,{recursive:true,force:true});
 }

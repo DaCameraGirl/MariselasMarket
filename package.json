@@ -8,12 +8,14 @@
   },
   "scripts": {
     "start": "node --env-file-if-exists=.env src/server.mjs",
+    "build:netlify": "node scripts/netlify-build.mjs",
     "test": "node --test",
     "test:browser": "node scripts/browser-check.mjs",
     "invite": "node --env-file-if-exists=.env src/invite.mjs",
     "import:walmart": "node --env-file-if-exists=.env src/import-walmart.mjs"
   },
   "dependencies": {
+    "@netlify/blobs": "11.1.12",
     "@tesseract.js-data/eng": "1.0.0",
     "@zxing/library": "0.23.0",
     "tesseract.js": "7.0.0"

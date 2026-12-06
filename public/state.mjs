@@ -2,7 +2,7 @@ import { groceryList } from './domain.mjs';
 import { recipes } from './recipes.mjs';
 
 const storageKey = 'mariselas-market.household.v1';
-const defaultMarketProfile = { name: 'Marisela’s household', size: 7, diet: '', allergies: '' };
+const defaultMarketProfile = { name: '', size: 4, diet: '', allergies: '' };
 export const fresh = (profile = defaultMarketProfile) => ({
   household: { ...profile }, location: null, radius: 15,
   weeks: {}, pantry: [], recurring: [], favorites: [], saved: [], custom: [], preferred: [],

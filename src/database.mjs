@@ -1,11 +1,15 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-const path = process.env.MARKET_DB || 'data/market.sqlite';
-if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
-export const db = new DatabaseSync(path);
-db.exec(`
+const requestDatabase = new AsyncLocalStorage();
+let localDatabase;
+
+export function openDatabase(path) {
+  if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true });
+  const db = new DatabaseSync(path);
+  db.exec(`
   PRAGMA foreign_keys=ON;
   PRAGMA journal_mode=WAL;
   PRAGMA busy_timeout=3000;
@@ -45,4 +49,32 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS provider_health (
     id TEXT PRIMARY KEY, health TEXT NOT NULL, checked TEXT NOT NULL, success TEXT
   );
-`);
+  `);
+  return db;
+}
+
+export function withDatabase(connection, callback) {
+  return requestDatabase.run(connection, callback);
+}
+
+function currentDatabase() {
+  return requestDatabase.getStore() ?? (localDatabase ??= openDatabase(process.env.MARKET_DB || 'data/market.sqlite'));
+}
+
+export const db = {
+  exec(sql) { return currentDatabase().exec(sql); },
+  prepare(sql) { return currentDatabase().prepare(sql); },
+};
+
+export function prepareStatement(sql) {
+  const statements = new WeakMap();
+  function statement() {
+    const connection = currentDatabase();
+    if (!statements.has(connection)) statements.set(connection, connection.prepare(sql));
+    return statements.get(connection);
+  }
+  return {
+    get(...parameters) { return statement().get(...parameters); },
+    run(...parameters) { return statement().run(...parameters); },
+  };
+}

@@ -2,7 +2,17 @@
 
 The app can be run locally with `npm start`. `npm run invite` creates a single-use invitation for the configured SQLite database. It expires in 24 hours. Share invitations privately with intended reviewers. The app’s default local mode also supports a browser-only guest household. Create an account and choose **Import local household** to move an existing local household into a new empty account.
 
-For a hosted review use an owner-approved HTTPS origin and a durable private volume. The container starts in invitation-only mode with secure cookies. Keep its HTTP port behind the HTTPS ingress and set `MARKET_ORIGIN` to the exact external origin. Restrict ingress to reviewers through the approved infrastructure where available. Use a single application instance with the SQLite volume. Back up the database with SQLite’s online backup procedure or with the app stopped. Give the container’s `node` user write access to the volume. Runtime environment secrets and the private approval file can be mounted in the operator’s normal secrets mechanism.
+## Netlify review
+
+Link the repository directory to the dedicated review site. Set `MARKET_ORIGIN` to its exact HTTPS origin and set `MARKET_REQUIRE_ACCOUNT` and `MARKET_SECURE_COOKIES` to `true` in the site's runtime environment. Use Node.js 24. Start with empty provider configuration and inject only credentials for explicitly approved providers. The build publishes browser assets and the local OCR and barcode libraries. Netlify Functions run the app API, with SQLite state in the site's private Netlify Blobs store. Conditional writes guard against overlapping requests and deploys overwriting newer data.
+
+With an authorized Netlify API token in the operator environment, run `node scripts/netlify-invite.mjs <site-id>` to create an invitation. The first invitation initializes an empty review database. Later invitations use conditional writes against the same database. The command prints a single-use code valid for 24 hours. Share the code privately with the reviewer, who chooses their own app password.
+
+Deploy from the verified commit with `netlify deploy --prod --context production --message "<commit SHA>"`. To verify the HTTPS deployment, set `MARKET_REVIEW_URL` and `MARKET_REVIEW_INVITE` to the review origin and a disposable invitation, then run `npm run test:browser`. The hosted check creates and removes a synthetic account. For a new deployment, verify that the sign-in page loads and signed-out users cannot read household endpoints.
+
+## Container review
+
+The container starts in invitation-only mode with secure cookies. Keep its HTTP port behind the HTTPS ingress and set `MARKET_ORIGIN` to the exact external origin. Use one application instance with a durable private SQLite volume. Back up the database with SQLite’s online backup procedure or with the app stopped. Give the container’s `node` user write access to the volume. Mount the runtime environment secrets and private approval file through the operator’s secrets mechanism.
 
 ```sh
 docker build -t mariselas-market-review .
@@ -11,5 +21,3 @@ docker build -t mariselas-market-review .
 ```
 
 Run the invitation command with the same volume and environment as the running application. Verify the host’s TLS certificate, ingress policy, invite redemption, authentication persistence, service worker installation, and unauthenticated API response before distributing the link. Run provider verification separately as authorized scopes arrive.
-
-The package is prepared for deployment. This workspace currently has no usable Sites connection, authorized Git remote, or confirmed private hosting destination.

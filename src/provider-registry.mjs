@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { db } from './database.mjs';
+import { prepareStatement } from './database.mjs';
 import { discover as legacyDiscover, livePrices as walmartPrices, providerStatus, shopOnInstacart } from './retailers.mjs';
 import { gtinKey, isCents, normalizePackage } from '../public/pricing.mjs';
 import { convert, keyText } from '../public/domain.mjs';
@@ -21,8 +21,8 @@ const restrictions = {
   flipp: 'Media partnership required for circulars and deals. Display, ZIP, expiry and permitted use must be in the agreement.',
 };
 const approved = process.env.MARKET_RETAILER_CONFIG ? JSON.parse(readFileSync(process.env.MARKET_RETAILER_CONFIG, 'utf8')) : {};
-const health = db.prepare('SELECT health, checked, success FROM provider_health WHERE id=?');
-const saveHealth = db.prepare(`INSERT INTO provider_health VALUES (?,?,?,?) ON CONFLICT(id)
+const health = prepareStatement('SELECT health, checked, success FROM provider_health WHERE id=?');
+const saveHealth = prepareStatement(`INSERT INTO provider_health VALUES (?,?,?,?) ON CONFLICT(id)
   DO UPDATE SET health=excluded.health, checked=excluded.checked, success=COALESCE(excluded.success, provider_health.success)`);
 function record(id, result, success = false) {
   const stamp = new Date().toISOString();
@@ -39,10 +39,10 @@ const text = (value, limit = 150) => typeof value === 'string' ? value.trim().sl
 const validKey = value => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value);
 const validMethods = ['Shelf', 'Online', 'Pickup', 'Delivery'];
 const promotionKinds = ['Weekly ad', 'BOGO', 'Digital coupon', 'Loyalty discount', 'Clearance', 'Multi-buy'];
-const observation = db.prepare(`SELECT cents, captured FROM price_observations WHERE retailer=? AND sku=? AND
+const observation = prepareStatement(`SELECT cents, captured FROM price_observations WHERE retailer=? AND sku=? AND
   store=? AND zip=? AND method=? AND captured<? AND captured>=? ORDER BY captured DESC LIMIT 1`);
-const insertObservation = db.prepare('INSERT OR IGNORE INTO price_observations VALUES (?,?,?,?,?,?,?)');
-const prune = db.prepare('DELETE FROM price_observations WHERE retailer=? AND captured<?');
+const insertObservation = prepareStatement('INSERT OR IGNORE INTO price_observations VALUES (?,?,?,?,?,?,?)');
+const prune = prepareStatement('DELETE FROM price_observations WHERE retailer=? AND captured<?');
 function withHistory(offers) {
   const limits = new Map();
   for (const id of Object.keys(names)) {

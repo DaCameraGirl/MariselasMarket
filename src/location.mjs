@@ -1,6 +1,9 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-const rows = readFileSync(new URL('../data/geonames/US.txt', import.meta.url), 'utf8')
+const zipFile = process.env.LAMBDA_TASK_ROOT ? join(process.env.LAMBDA_TASK_ROOT, 'data/geonames/US.txt')
+  : new URL('../data/geonames/US.txt', import.meta.url);
+const rows = readFileSync(zipFile, 'utf8')
   .trim().split(/\r?\n/).map(line => {
     const [, zip, city, stateName, state, , , , , lat, lon] = line.split('\t');
     return { zip, city, state, stateName, lat: Number(lat), lon: Number(lon) };

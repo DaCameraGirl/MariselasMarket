@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { db } from './database.mjs';
+import { db, prepareStatement } from './database.mjs';
 import { groceryList } from '../public/domain.mjs';
 
 const scryptAsync = promisify(scrypt);
@@ -14,8 +14,8 @@ const defaults = process.env.MARKET_EDITION === 'standard' ? { name: '', size: 4
 const cookie = secure ? '__Host-market_session' : 'market_session';
 const lifetime = 7 * 24 * 60 * 60;
 const err = (status, message) => Object.assign(new Error(message), { status });
-const member = db.prepare('SELECT id, email, password FROM members WHERE email=?');
-const sessionRecord = db.prepare(`SELECT actor.id, actor.email, owner.id ownerId, owner.household, owner.version,
+const member = prepareStatement('SELECT id, email, password FROM members WHERE email=?');
+const sessionRecord = prepareStatement(`SELECT actor.id, actor.email, owner.id ownerId, owner.household, owner.version,
   COALESCE(family_links.role,'owner') role
   FROM sessions JOIN members actor ON actor.id=sessions.member
   LEFT JOIN family_links ON family_links.member=actor.id
@@ -94,7 +94,8 @@ function loadAccount(actor) {
 }
 export function accountInfo(current) {
   return current ? { email: current.email, version: current.version, role: current.role,
-    household: current.household ? JSON.parse(current.household) : null, privateMode, defaults } : { email: null, privateMode, defaults };
+    household: current.household ? JSON.parse(current.household) : null, privateMode, defaults }
+    : { email: null, privateMode, ...(privateMode ? {} : { defaults }) };
 }
 
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
