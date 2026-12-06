@@ -1,0 +1,7 @@
+.env
+node_modules/
+data/geonames-us.zip
+data/walmart-catalog.sqlite*
+*.log
+data/market.sqlite*
+retailer-approvals.json

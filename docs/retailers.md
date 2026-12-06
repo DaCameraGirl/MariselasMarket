@@ -1,0 +1,28 @@
+# Retailer connections
+
+Keep the approval file and credentials in private, server-side configuration. Copy `retailer-approvals.example.json` to `retailer-approvals.json` and point `MARKET_RETAILER_CONFIG` at it. The dashboard reports configuration presence, declared capabilities, last check and last successful retrieval. It never returns secret values or approval references. "Inquiry submitted" records the owner’s outreach. Recorded approvals are an operator attestation and need to match the retailer’s written terms.
+
+## Walmart access programs
+
+| Program | Onboarding and permission | Credentials |
+| --- | --- | --- |
+| Agent Gateway | Invitation-only program. Complete retailer onboarding and obtain explicit permission for the desired pricing, display and comparison use. Sam’s Club must be separately named when applicable. Confirm the approved API contract, usage scope, and storefronts with the program contact. | Walmart registration may issue Agent Credentials or Scoped Access Tokens. When the approved flow acts for a user, use the Agent Profile and its authorized customer/transaction scopes. Tokens are bounded to the Walmart-issued session and purpose. The approval file’s optional partner token belongs to an approved adapter endpoint. It is distinct from the Walmart-issued scoped token. |
+| Online Pickup & Delivery (OPD) | Separate Walmart partner request and Impact Radius onboarding. Obtain catalog snapshot, store service locator, and real-time price/availability access, plus permission to show/store the data as required and compare it across retailers. | Walmart consumer ID, OAuth client ID, client secret, and approved catalog category IDs. The API uses the consumer ID header and a short-lived OAuth bearer token. |
+
+[Walmart Agent Gateway](https://www.walmart.com/cp/walmart-agent-gateway/1280482) · [Walmart Agentic Access Terms](https://www.walmart.com/help/article/walmart-agentic-access-terms/d048fc229d7549738d7c05a4317e24d7) · [Walmart OPD onboarding](https://walmart.io/docs/opd/quick-start-guide/grocery-introduction) · [OPD real-time quote authentication](https://walmart.io/docs/opd/quick-start-guide/catalog-pricing-and-availability-realtime)
+
+For OPD, record a real approval reference, set `confirmed` to true and specify `catalog`, `store-discovery`, `live-pricing`, and `comparison`. Set the four Walmart environment variables from `.env.example` including category IDs, then run `npm run import:walmart`. Refresh the catalog on the retailer-approved schedule. Its price fields are ignored. The app requires a complete store address and normalized package before publishing a live quote.
+
+Instacart is outside the comparison engine. An approved `shopping-handoff` scope and a production key can enable the optional outbound list handoff only. Any future price integration needs a separate authorized feed and written rights to compare it. Kroger’s published acceptable-use policy restricts comparisons between retailers. [Instacart Developer Platform terms](https://docs.instacart.com/developer_platform_api/guide/terms_and_policies/developer_terms/) · [Kroger acceptable use](https://developer.kroger.com/documentation/public/getting-started/acceptable-use)
+
+## Partner adapter contract
+
+Each registered retailer other than Walmart OPD and Instacart can connect through a retailer-approved, HTTPS partner adapter. This interface describes a contract for an authorized provider or an approved translation service. Retailers may supply different native contracts and authentication methods. Write the provider-specific translation only from the onboarding materials and verify it against the retailer before activation.
+
+Use the retailer ID from the dashboard API as the entry key. An entry must have `confirmed: true`, a written approval reference, scopes `store-discovery`, `live-pricing` and `comparison`, a partner endpoint, the name of the operator-configured bearer secret environment variable, and a list of permitted HTTPS source hostnames. Protect the approval file and restrict app egress to the licensed partner endpoints.
+
+- `POST /stores` takes `{zip, radius}` and returns `{stores: [...]} `. Store records include `id`, `name`, full `address`, `zip` equal to the requested **service ZIP** (not necessarily the physical store postal code), numeric distance in miles from the requested ZIP, and `methods` containing `Pickup` and/or `Delivery`.
+- `POST /prices` takes `{zip, storeIds, items}` and returns `{offers: [...]} `. Quote records include `lineId`, `storeId`, `zip`, `method`, `productId`, `name`, `size`, `available`, `currency: "USD"`, integer `priceCents`, Boolean `membershipRequired`, `sourceUrl`, and ISO UTC `retrievedAt`. Include `brand`, `upc`, `gtin`, `maxPacks`, `fulfillmentFeeCents`, and `membershipFeeCents` where the partner verifies them. A missing fee stays unknown. Only a fee guaranteed for the order should be supplied as fixed, including a verified zero.
+- Promotions are explicit and dated. `bundle` adds `quantity` and `totalCents`. Same-SKU `bogo` adds `buy`, `free`, and `sameSku: true`. Both require ISO `startsAt`, `endsAt`, positive integer `limitGroups`, and Boolean `membersOnly`. Cross-SKU promotions, coupons requiring further action, terms without known limits, and tiered fees need a verified extension before use.
+
+Test provider-side authorization, two service ZIPs with different stores, unavailable stock, missing metadata, membership restrictions, promotion dates, and fees. Keep only retailer-authorized data; comparison offers in the browser expire within 15 minutes and are excluded from household storage and the offline cache.

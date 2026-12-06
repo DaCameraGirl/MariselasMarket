@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { once } from 'node:events';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawn, execFileSync } from 'node:child_process';
+import { compareBaskets, gtinKey, normalizePackage } from '../public/pricing.mjs';
+import { ledger } from '../public/household.mjs';
+import { fresh } from '../public/state.mjs';
+
+test('normalizes comparable packages and validates barcode check digits', () => {
+  assert.deepEqual(normalizePackage('2 × 12 fl. oz.'), { qty: 24, unit: 'fl oz' });
+  assert.deepEqual(normalizePackage('500 milliliters (pack of 6)'), { qty: 3000, unit: 'ml' });
+  assert.deepEqual(normalizePackage('1/2 gallon'), { qty: 0.5, unit: 'gal' });
+  assert.deepEqual(normalizePackage('12 rolls'), { qty: 12, unit: 'each' });
+  assert.equal(normalizePackage('12 oz 2'), null);
+  assert.equal(normalizePackage('2–3 lb'), null);
+  assert.equal(gtinKey('036000291452'), '00036000291452');
+  assert.equal(gtinKey('00036000291452'), '00036000291452');
+  assert.equal(gtinKey('036000291453'), null);
+});
+
+const now = Date.parse('2026-12-05T15:00:00Z');
+function offer(lineId, retailerId, priceCents, extras = {}) {
+  return { lineId, retailerId, storeKey: retailerId + ':store', offerId: lineId, name: lineId,
+    method: 'Pickup', available: true, package: { qty: 1, unit: 'each' }, priceCents, maxPacks: 10,
+    store: { name: retailerId, distance: 3 }, retrievedAt: new Date(now).toISOString(), ...extras };
+}
+const groceries = ['eggs', 'milk'].map(id => ({ id, name: id, qty: 1, unit: 'each' }));
+
+test('compares individual, single and multi-retailer plans including fulfillment, travel and an unknown fee', () => {
+  const list = [
+    offer('eggs', 'a', 200, { fulfillmentFeeCents: 0 }), offer('milk', 'a', 700, { fulfillmentFeeCents: 0 }),
+    offer('eggs', 'b', 500, { fulfillmentFeeCents: 50, method: 'Delivery' }),
+    offer('milk', 'b', 250, { fulfillmentFeeCents: 50, method: 'Delivery' }),
+    offer('eggs', 'c', 50), offer('milk', 'c', 50),
+  ];
+  const calculated = compareBaskets(groceries, list, { now, maxStops: 2, mileCents: 10, stopCostCents: 30 });
+  assert.equal(calculated.single.total, 800);
+  assert.equal(calculated.multi.total, 590);
+  assert.equal(calculated.multi.travel, 90);
+  assert.equal(calculated.cheapestItems[0].total, 50);
+  assert.ok(calculated.options.some(result => result.total === null && result.unknown.length));
+});
+
+test('handles dated BOGO, excess units, bundle limits and membership charged once per retailer', () => {
+  const terms = { type: 'bogo', buy: 1, free: 1, sameSku: true, membersOnly: true,
+    startsAt: new Date(now - 60_000).toISOString(), endsAt: new Date(now + 60_000).toISOString(), limitGroups: 1 };
+  const x = [offer('eggs', 'club', 420, { promotion: terms, membershipRequired: true, membershipFeeCents: 800, fulfillmentFeeCents: 0 }),
+    offer('milk', 'club', 310, { promotion: terms, membershipRequired: true, membershipFeeCents: 800, fulfillmentFeeCents: 0 })];
+  const eligible = groceries.map(row => ({ ...row, qty: 2 }));
+  assert.equal(compareBaskets(eligible, x, { now }).options.length, 0);
+  const joined = compareBaskets(eligible, x, { now, joinMemberships: true }).single;
+  assert.equal(joined.membership, 800);
+  assert.equal(joined.total, 1530);
+  assert.ok(joined.lines.every(row => row.packs === 2 && row.promotion));
+  const extra = compareBaskets([groceries[0]], [x[0]], { now, memberships: ['club'] }).single;
+  assert.equal(extra.lines[0].packs, 2);
+  assert.equal(extra.lines[0].excess, 1);
+  const bundle = { type: 'bundle', quantity: 2, totalCents: 600, membersOnly: false, limitGroups: 1,
+    startsAt: terms.startsAt, endsAt: terms.endsAt };
+  const result = compareBaskets([{ ...groceries[0], qty: 3 }], [
+    offer('eggs', 'a', 400, { promotion: bundle, fulfillmentFeeCents: 0 }),
+  ], { now }).single;
+  assert.equal(result.total, 1000);
+  assert.equal(compareBaskets([groceries[0]], [offer('eggs', 'a', 500, {
+    promotion: { ...bundle, totalCents: 300 }, fulfillmentFeeCents: 0,
+  })], { now }).single.lines[0].excess, 1);
+});
+
+test('budgets use actual receipts and independent Monday and calendar-month boundaries', () => {
+  const totals = ledger([{ date: '2026-11-30', total: 789 }, { date: '2026-12-01', total: 456 },
+    { date: '2026-12-07', total: 123 }], { week: { '2026-11-30': 3000 }, month: { '2026-12': 2000 } }, '2026-12-05');
+  assert.equal(totals.week.spent, 1245);
+  assert.equal(totals.week.remaining, 1755);
+  assert.equal(totals.month.spent, 579);
+  assert.equal(totals.month.remaining, 1421);
+});
+
+test('invited household authentication, private API, revision conflict and sign out', async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'market-account-test-'));
+  const env = { ...process.env, PORT: '0', HOST: '127.0.0.1', MARKET_ORIGIN: '', MARKET_RETAILER_CONFIG: '',
+    MARKET_DB: join(dir, 'market.sqlite'), MARKET_REQUIRE_ACCOUNT: 'true', MARKET_SECURE_COOKIES: 'false', MARKET_EDITION: 'standard' };
+  const invite = () => execFileSync(process.execPath, ['src/invite.mjs'], { env, encoding: 'utf8' }).trim().split(' ').at(-1);
+  const server = spawn(process.execPath, ['src/server.mjs'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(async () => {
+    if (server.exitCode === null && server.signalCode === null) { server.kill(); await once(server, 'exit'); }
+    await rm(dir, { recursive: true, force: true });
+  });
+  const [logs] = await once(server.stdout, 'data');
+  const base = String(logs).match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  const request = (path, options) => fetch(base + '/api/' + path, options);
+  const post = (path, data, cookie = '', headers = {}) => request(path, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie, ...headers }, body: JSON.stringify(data) });
+  assert.equal((await request('integrations')).status, 401);
+  const token = invite();
+  const credentials = { email: 'demo@example.test', password: 'password-for-this-test' };
+  assert.equal((await post('account/register', { ...credentials, invite: token }, '', { Origin: 'https://other.test' })).status, 403);
+  const registered = await post('account/register', { ...credentials, invite: token });
+  const cookie = registered.headers.get('set-cookie').split(';')[0];
+  assert.match(registered.headers.get('set-cookie'), /HttpOnly; SameSite=Strict/);
+  assert.equal((await registered.json()).defaults.size, 4);
+  assert.equal((await post('account/register', { ...credentials, email: 'other@example.test', invite: token })).status, 400);
+  const listing = await (await request('integrations', { headers: { Cookie: cookie } })).json();
+  assert.equal(listing.retailers.length, 23);
+  assert.equal(listing.retailers.some(row => row.enabled), false);
+  const document = fresh({ name: 'Test', size: 9, diet: '', allergies: '' });
+  document.receipts.push({ id: 'entry', date: '2026-12-02', store: 'Receipt store', total: 567, items: [] });
+  assert.equal((await post('account/save', { version: 0, household: document }, cookie)).status, 200);
+  assert.equal((await post('account/save', { version: 0, household: document }, cookie)).status, 409);
+  const two = await post('account/register', { ...credentials, email: 'second@example.test', invite: invite() });
+  const otherCookie = two.headers.get('set-cookie').split(';')[0];
+  assert.equal((await (await request('account', { headers: { Cookie: otherCookie } })).json()).household, null);
+  assert.equal((await (await request('account', { headers: { Cookie: cookie } })).json()).household.household.size, 9);
+  assert.equal((await post('account/logout', {}, cookie)).status, 200);
+  assert.equal((await request('integrations', { headers: { Cookie: cookie } })).status, 401);
+});

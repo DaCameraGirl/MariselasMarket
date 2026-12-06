@@ -1,0 +1,190 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+import { findZip, lookup } from './location.mjs';
+import { adapterDashboard, marketDiscover, marketHandoff, marketPrices, publicationStatus } from './provider-registry.mjs';
+import { accountInfo, authenticate, logout, privateMode, session, updateAccount } from './accounts.mjs';
+import { gtinKey } from '../public/pricing.mjs';
+import { tidy, units } from '../public/domain.mjs';
+
+const assets = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/styles.css', ['styles.css', 'text/css']],
+  ['/app.mjs', ['app.mjs', 'text/javascript']],
+  ['/recipes.mjs', ['recipes.mjs', 'text/javascript']],
+  ['/state.mjs', ['state.mjs', 'text/javascript']],
+  ['/views.mjs', ['views.mjs', 'text/javascript']],
+  ['/domain.mjs', ['domain.mjs', 'text/javascript']],
+  ['/pricing.mjs', ['pricing.mjs', 'text/javascript']],
+  ['/household.mjs', ['household.mjs', 'text/javascript']],
+  ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
+  ['/worker.js', ['worker.js', 'text/javascript']],
+  ['/icon-192.png', ['icon-192.png', 'image/png']],
+  ['/icon-512.png', ['icon-512.png', 'image/png']],
+  ['/market.webp', ['market.webp', 'image/webp']],
+  ['/display.woff2', ['display.woff2', 'font/woff2']],
+  ['/body.woff2', ['body.woff2', 'font/woff2']],
+]);
+const limits = new Map();
+const accountLimits = new Map();
+const host = process.env.HOST || '127.0.0.1';
+const port = Number(process.env.PORT || 3000);
+const expectedOrigin = process.env.MARKET_ORIGIN;
+const loopback = ['127.0.0.1', 'localhost', '::1'].includes(host);
+if ((!loopback || process.env.MARKET_SECURE_COOKIES === 'true') &&
+    (!privateMode || process.env.MARKET_SECURE_COOKIES !== 'true' || !expectedOrigin?.startsWith('https://'))) {
+  throw new Error('Hosted review requires an HTTPS MARKET_ORIGIN, private accounts and secure cookies.');
+}
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  return !origin || origin === expectedOrigin || (!expectedOrigin &&
+    ['http://127.0.0.1:' + server.address().port, 'http://localhost:' + server.address().port].includes(origin));
+}
+function limitAccount(req) {
+  const now = Date.now();
+  for (const [key, record] of accountLimits) if (record.reset <= now) accountLimits.delete(key);
+  const key = req.socket.remoteAddress;
+  const record = accountLimits.get(key) ?? { count: 0, reset: now + 60_000 };
+  if (++record.count > 10) throw new HttpError(429, 'Too many sign-in attempts. Try again in a minute.');
+  accountLimits.set(key, record);
+}
+let inFlight = 0;
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+function reply(res, status, data) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(data));
+}
+async function readJson(req, limit = 64_000) {
+  if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
+    throw new HttpError(415, 'Expected application/json.');
+  }
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
+    size += chunk.length;
+    if (size > limit) {
+      req.resume();
+      throw new HttpError(413, 'Request is too large.');
+    }
+    chunks.push(chunk);
+  }
+  let parsed;
+  try { parsed = JSON.parse(Buffer.concat(chunks).toString('utf8')); }
+  catch { throw new HttpError(400, 'Invalid JSON.'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new HttpError(400, 'Expected a JSON object.');
+  return parsed;
+}
+function prepareItems(body) {
+  if (!Array.isArray(body.items) || !body.items.length || body.items.length > 100) {
+    throw new HttpError(400, 'Send between 1 and 100 grocery items.');
+  }
+  const ids = new Set();
+  return body.items.map(item => {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || !item.id || item.id.length > 400
+      || ids.has(item.id) || typeof item.name !== 'string' || !tidy(item.name) || item.name.length > 100 ||
+      !Number.isFinite(item.qty) || item.qty <= 0 || item.qty > 100_000 || !units.includes(item.unit)) {
+      throw new HttpError(400, 'An item is missing a valid name, quantity, or unit.');
+    }
+    ids.add(item.id);
+    if (item.upc && !gtinKey(item.upc)) throw new HttpError(400, 'Enter a UPC or GTIN with a valid check digit.');
+    return { id: item.id, name: tidy(item.name), qty: item.qty, unit: item.unit, upc: item.upc || '',
+      brand: typeof item.brand === 'string' ? tidy(item.brand).slice(0, 80) : '',
+      size: typeof item.size === 'string' ? tidy(item.size).slice(0, 50) : '', generic: item.generic !== false };
+  });
+}
+function checkLocation(zip, radius) {
+  if (typeof zip !== 'string' || !findZip(zip)) throw new HttpError(400, 'Choose a recognized U.S. ZIP code.');
+  if (!Number.isInteger(radius) || radius < 1 || radius > 100) throw new HttpError(400, 'Choose a radius between 1 and 100 miles.');
+}
+async function withProviderLimit(req, callback) {
+  const address = req.socket.remoteAddress;
+  const now = Date.now();
+  for (const [key, limit] of limits) if (limit.until <= now) limits.delete(key);
+  const limit = limits.get(address) ?? { count: 0, until: now + 60_000 };
+  if (limit.count >= 12 || inFlight >= 6) throw new HttpError(429, 'Too many requests. Try again shortly.');
+  limits.set(address, limit);
+  limit.count++;
+  inFlight++;
+  try { return await callback(); }
+  finally { inFlight--; }
+}
+
+const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, async (req, res) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  try {
+    const url = new URL(req.url, 'http://local.invalid');
+    if (url.pathname.startsWith('/api/')) {
+      if (!sameOrigin(req) || req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
+        throw new HttpError(403, 'Cross-origin requests are unavailable.');
+      }
+      const user = session(req);
+      if (req.method === 'GET' && url.pathname === '/api/account') return reply(res, 200, accountInfo(user));
+      if (req.method === 'POST' && ['/api/account/login', '/api/account/register'].includes(url.pathname)) {
+        limitAccount(req);
+        return reply(res, 200, await authenticate(req, res, await readJson(req), url.pathname.endsWith('/register')));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/account/logout') {
+        await readJson(req);
+        logout(req, res);
+        return reply(res, 200, { ok: true });
+      }
+      if (req.method === 'POST' && url.pathname === '/api/account/save') {
+        if (!user) throw new HttpError(401, 'Sign in to save this household.');
+        return reply(res, 200, updateAccount(user, await readJson(req, 1_500_000)));
+      }
+      if (privateMode && !user) throw new HttpError(401, 'Sign in for private review.');
+      if (req.method === 'GET' && url.pathname === '/api/status') return reply(res, 200, publicationStatus());
+      if (req.method === 'GET' && url.pathname === '/api/integrations') return reply(res, 200, { retailers: adapterDashboard() });
+      if (req.method === 'GET' && url.pathname === '/api/location') return reply(res, 200, { places: lookup(url.searchParams) });
+      if (req.method === 'GET' && url.pathname === '/api/stores') {
+        const zip = url.searchParams.get('zip');
+        const radius = Number(url.searchParams.get('radius'));
+        checkLocation(zip, radius);
+        return reply(res, 200, await withProviderLimit(req, () => marketDiscover(zip, radius)));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/prices') {
+        const body = await readJson(req);
+        checkLocation(body.zip, body.radius);
+        const items = prepareItems(body);
+        const storeIds = body.storeIds ?? [];
+        if (!Array.isArray(storeIds) || storeIds.length > 4 || !storeIds.every(id => typeof id === 'string' && /^\d{1,8}$/.test(id))) {
+          throw new HttpError(400, 'Choose up to four local stores.');
+        }
+        const preferred = body.preferredStores ?? [];
+        if (!Array.isArray(preferred) || preferred.length > 100 || !preferred.every(id => typeof id === 'string'
+          && /^[\w.-]{1,40}:[\w.-]{1,100}$/.test(id))) throw new HttpError(400, 'Invalid preferred-store selection.');
+        return reply(res, 200, await withProviderLimit(req,
+          () => marketPrices(body.zip, body.radius, items, [...preferred, ...storeIds.map(id => 'walmart:' + id)])));
+      }
+      if (req.method === 'POST' && url.pathname === '/api/instacart') {
+        const items = prepareItems(await readJson(req));
+        const link = await withProviderLimit(req, () => marketHandoff(items));
+        return reply(res, 200, { link });
+      }
+      throw new HttpError(404, 'This API route does not exist.');
+    }
+    const asset = assets.get(url.pathname);
+    if (!asset || !['GET', 'HEAD'].includes(req.method)) throw new HttpError(404, 'Page not found.');
+    const [filename, type] = asset;
+    const data = await readFile(new URL('../public/' + filename, import.meta.url));
+    res.writeHead(200, { 'Content-Type': type + (type.startsWith('text/') ? '; charset=utf-8' : ''),
+      'Content-Length': data.length, 'Cache-Control': type.startsWith('text/') ? 'no-cache' : 'public, max-age=3600' });
+    res.end(req.method === 'HEAD' ? undefined : data);
+  } catch (error) {
+    const status = error.status ?? (error.code === 'ENOENT' ? 404 : error.upstreamStatus ? 502 : 500);
+    if (status === 500) console.error('Request failed', error.name, error.code ?? '');
+    return reply(res, status, { error: error.status ? error.message : status === 404 ? 'File not found.' : 'Service unavailable. Try again shortly.' });
+  }
+});
+
+server.listen(port, host, () => console.log("Marisela's Market is running at http://" + host + ':' + server.address().port));
+for (const event of ['SIGINT', 'SIGTERM']) process.on(event, () => server.close());

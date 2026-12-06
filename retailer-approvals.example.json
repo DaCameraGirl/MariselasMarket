@@ -1,0 +1,28 @@
+{
+  "walmart-opd": {
+    "confirmed": false,
+    "reference": "",
+    "scopes": []
+  },
+  "walmart-gateway": {
+    "confirmed": false,
+    "reference": "",
+    "scopes": [],
+    "endpoint": "",
+    "credentialEnv": "WALMART_GATEWAY_PARTNER_TOKEN",
+    "sourceHosts": []
+  },
+  "sams-club": {
+    "confirmed": false,
+    "reference": "",
+    "scopes": [],
+    "endpoint": "",
+    "credentialEnv": "SAMS_CLUB_PARTNER_TOKEN",
+    "sourceHosts": []
+  },
+  "instacart": {
+    "confirmed": false,
+    "reference": "",
+    "scopes": []
+  }
+}

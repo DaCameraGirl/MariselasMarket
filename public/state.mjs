@@ -1,0 +1,67 @@
+import { groceryList } from './domain.mjs';
+import { recipes } from './recipes.mjs';
+
+const storageKey = 'mariselas-market.household.v1';
+const defaultMarketProfile = { name: 'Marisela’s household', size: 7, diet: '', allergies: '' };
+export const fresh = (profile = defaultMarketProfile) => ({
+  household: { ...profile }, location: null, radius: 15,
+  weeks: {}, pantry: [], recurring: [], favorites: [], saved: [], custom: [], preferred: [],
+  maxStops: 2, stopCost: 0, allowMembership: false, bulk: true, memberships: [], joinMemberships: false,
+  mileCents: 0, pickupFeeCents: null, deliveryFeeCents: null, receipts: [], budgets: { week: {}, month: {} },
+});
+let storageIssue = false;
+export function guestState() {
+  try {
+    const value = JSON.parse(localStorage.getItem(storageKey));
+    return value && typeof value === 'object' ? { ...fresh(), ...value } : fresh();
+  } catch {
+    storageIssue = true;
+    return fresh();
+  }
+}
+export const state = guestState();
+export function hasGuestData() {
+  try { return localStorage.getItem(storageKey) !== null; } catch { return false; }
+}
+export function replaceState(value, profile) {
+  const defaults = fresh(profile);
+  for (const key of Object.keys(state)) if (!Object.hasOwn(defaults, key)) delete state[key];
+  for (const key of Object.keys(defaults)) state[key] = value && Object.hasOwn(value, key) ? value[key] : defaults[key];
+}
+export function persist() {
+  try {
+    localStorage.setItem(storageKey, JSON.stringify(state));
+    storageIssue = false;
+  } catch {
+    storageIssue = true;
+  }
+  return !storageIssue;
+}
+export const hasStorageIssue = () => storageIssue;
+export function dateKey(date) {
+  return [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(value => String(value).padStart(2, '0')).join('-');
+}
+export const parseDate = key => new Date(key + 'T12:00:00');
+export function addDays(key, days) {
+  const date = parseDate(key);
+  date.setDate(date.getDate() + days);
+  return dateKey(date);
+}
+export function monday(date = new Date()) {
+  return addDays(dateKey(date), -((date.getDay() + 6) % 7));
+}
+export const library = () => [...state.custom, ...recipes];
+export const emptyWeek = () => ({ meals: [], manual: [], checked: {}, overrides: {} });
+export const getWeek = key => state.weeks[key] ??= emptyWeek();
+export function pendingMeals(week) {
+  return week.meals.filter(meal => !meal.leftover && (!meal.ingredients.length || meal.review));
+}
+export function listFor(week) {
+  return groceryList(week.meals.filter(meal => !meal.review)
+    .map(meal => ({ ...meal, servings: meal.servings ?? state.household.size })),
+  state.pantry, [...week.manual, ...state.recurring])
+    .map(item => {
+      const override = Object.hasOwn(week.overrides, item.id) ? week.overrides[item.id] : null;
+      return override ? { ...item, ...override, id: item.id } : item;
+    }).filter(item => item.qty > 0);
+}

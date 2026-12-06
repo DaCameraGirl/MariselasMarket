@@ -1,0 +1,6 @@
+.git
+.env*
+retailer-approvals.json
+data/*.sqlite*
+node_modules
+*.log
