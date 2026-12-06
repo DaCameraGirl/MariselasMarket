@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { db } from './database.mjs';
+import { prepareStatement } from './database.mjs';
 import { isCents } from '../public/pricing.mjs';
 import { currentQuote, orderTotal, restaurantCartOptions } from '../public/cook-order.mjs';
 
@@ -15,8 +15,8 @@ const categories=['Family bundle','Value menu','Combo','Entrée','Coupon','Loyal
 const clip=(value,max=150)=>typeof value==='string'?value.trim().slice(0,max):'';
 const key=value=>typeof value==='string'&&/^[\w.-]{1,100}$/.test(value);
 const failure=(status,message)=>Object.assign(new Error(message),{status});
-const healthRead=db.prepare('SELECT health,checked,success FROM provider_health WHERE id=?');
-const healthWrite=db.prepare(`INSERT INTO provider_health VALUES (?,?,?,?) ON CONFLICT(id)
+const healthRead=prepareStatement('SELECT health,checked,success FROM provider_health WHERE id=?');
+const healthWrite=prepareStatement(`INSERT INTO provider_health VALUES (?,?,?,?) ON CONFLICT(id)
   DO UPDATE SET health=excluded.health,checked=excluded.checked,success=COALESCE(excluded.success,provider_health.success)`);
 function healthStatus(id) {
   const row=healthRead.get('restaurant:'+id);
