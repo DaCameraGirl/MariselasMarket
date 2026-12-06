@@ -190,10 +190,11 @@ try {
     const { household } = await signIn.json();
     assert.ok(household.pantry.some(item => item.name === 'Tissue box'));
     assert.ok(household.receipts.some(item => item.store === 'Sample Family Market' && item.total === 1873));
-    await mobilePage.goto(origin + '/#cook-order');
+    await mobilePage.reload();
+    await mobilePage.locator('nav').getByRole('link', { name: 'Cook or Order', exact: true }).click();
     await mobilePage.getByRole('heading', { name: 'Cook or Order', exact: true }).waitFor();
     assert.equal(await mobilePage.evaluate(() => isSecureContext), true);
-    await mobilePage.evaluate(async () => { await navigator.serviceWorker.ready; });
+    await mobilePage.waitForFunction(() => Boolean(navigator.serviceWorker.controller), { timeout: 15000 });
     const manifest = await (await mobile.request.get(origin + '/manifest.webmanifest')).json();
     assert.equal(manifest.display, 'standalone');
     assert.equal((await mobile.request.get(origin + '/api/family/members')).status(), 200);
