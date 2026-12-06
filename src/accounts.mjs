@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { db } from './database.mjs';
+import { groceryList } from '../public/domain.mjs';
 
 const scryptAsync = promisify(scrypt);
 const derive = (password, salt, keyLength) => scryptAsync(password, salt, keyLength, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
@@ -14,8 +15,12 @@ const cookie = secure ? '__Host-market_session' : 'market_session';
 const lifetime = 7 * 24 * 60 * 60;
 const err = (status, message) => Object.assign(new Error(message), { status });
 const member = db.prepare('SELECT id, email, password FROM members WHERE email=?');
-const sessionRecord = db.prepare(`SELECT members.id, members.email, members.household, members.version
-  FROM sessions JOIN members ON members.id=sessions.member WHERE sessions.hash=? AND sessions.expires>?`);
+const sessionRecord = db.prepare(`SELECT actor.id, actor.email, owner.id ownerId, owner.household, owner.version,
+  COALESCE(family_links.role,'owner') role
+  FROM sessions JOIN members actor ON actor.id=sessions.member
+  LEFT JOIN family_links ON family_links.member=actor.id
+  JOIN members owner ON owner.id=COALESCE(family_links.owner,actor.id)
+  WHERE sessions.hash=? AND sessions.expires>?`);
 
 export function createInvite() {
   const token = secret();
@@ -30,7 +35,7 @@ export function session(req) {
   return row ? { ...row, hash: hash(token) } : null;
 }
 function setCookie(res, token, age) {
-  res.setHeader('Set-Cookie', cookie + '=' + token + '; Path=/; HttpOnly; SameSite=Strict; Max-Age=' + age + (secure ? '; Secure' : ''));
+  res.setHeader('Set-Cookie', cookie + '=' + token + '; Path=/; HttpOnly; SameSite=Lax; Max-Age=' + age + (secure ? '; Secure' : ''));
 }
 function login(res, memberId, previous) {
   db.prepare('DELETE FROM sessions WHERE expires<=? OR hash=?').run(Date.now(), previous?.hash ?? '');
@@ -52,33 +57,43 @@ export async function authenticate(req, res, body, register = false) {
   const existing = member.get(email);
   if (register) {
     const invite = typeof body.invite === 'string' && /^[\w-]{43}$/.test(body.invite) ? hash(body.invite) : '';
-    const usable = db.prepare('SELECT hash FROM invites WHERE hash=? AND expires>?').get(invite, Date.now());
+    const family = db.prepare('SELECT owner, role FROM family_invites WHERE hash=? AND expires>?').get(invite, Date.now());
+    const usable = family ?? db.prepare('SELECT hash FROM invites WHERE hash=? AND expires>?').get(invite, Date.now());
     if (!usable || existing) throw err(400, 'This invitation cannot be used to create an account.');
     const salt = randomBytes(16).toString('hex');
     const digest = (await derive(password, salt, 64)).toString('hex');
     const id = randomUUID();
     db.exec('BEGIN IMMEDIATE');
     try {
-      if (!db.prepare('DELETE FROM invites WHERE hash=? AND expires>?').run(invite, Date.now()).changes || member.get(email)) {
+      const consume = family ? 'DELETE FROM family_invites WHERE hash=? AND expires>?' : 'DELETE FROM invites WHERE hash=? AND expires>?';
+      if (!db.prepare(consume).run(invite, Date.now()).changes || member.get(email)) {
         throw err(400, 'This invitation cannot be used to create an account.');
       }
+      if (family && db.prepare('SELECT count(*) total FROM family_links WHERE owner=?').get(family.owner).total >= 29) {
+        throw err(409, 'This household has reached its member limit.');
+      }
       db.prepare('INSERT INTO members(id,email,password) VALUES (?,?,?)').run(id, email, salt + ':' + digest);
+      if (family) db.prepare('INSERT INTO family_links VALUES (?,?,?)').run(id, family.owner, family.role);
       db.exec('COMMIT');
     } catch (error) { db.exec('ROLLBACK'); throw error; }
     login(res, id, session(req));
-    return { email, version: 0, household: null, defaults, privateMode };
+    return loadAccount(id);
   }
   const [salt, valid] = existing?.password.split(':') ?? ['00000000000000000000000000000000', '0'.repeat(128)];
   if (!timingSafeEqual(await derive(password, salt, 64), Buffer.from(valid, 'hex')) || !existing) {
     throw err(401, 'Email or password is incorrect.');
   }
   login(res, existing.id, session(req));
-  const row = db.prepare('SELECT household, version FROM members WHERE id=?').get(existing.id);
-  return { email, version: row.version, household: row.household ? JSON.parse(row.household) : null, defaults, privateMode };
+  return loadAccount(existing.id);
 }
 
+function loadAccount(actor) {
+  return accountInfo(db.prepare(`SELECT actor.email, owner.household, owner.version, COALESCE(family_links.role,'owner') role
+    FROM members actor LEFT JOIN family_links ON family_links.member=actor.id
+    JOIN members owner ON owner.id=COALESCE(family_links.owner,actor.id) WHERE actor.id=?`).get(actor));
+}
 export function accountInfo(current) {
-  return current ? { email: current.email, version: current.version,
+  return current ? { email: current.email, version: current.version, role: current.role,
     household: current.household ? JSON.parse(current.household) : null, privateMode, defaults } : { email: null, privateMode, defaults };
 }
 
@@ -100,7 +115,7 @@ function safeDocument(data) {
     && (data.location == null || object(data.location) && text(data.location.city) && text(data.location.state)
       && typeof data.location.zip === 'string' && /^\d{5}$/.test(data.location.zip))
     && Number.isInteger(data.radius) && data.radius >= 1 && data.radius <= 100
-    && Number.isInteger(data.maxStops) && data.maxStops >= 1 && data.maxStops <= 3
+    && Number.isInteger(data.maxStops) && data.maxStops >= 1 && data.maxStops <= 5
     && cents(data.stopCost) && ['mileCents','pickupFeeCents','deliveryFeeCents'].every(key => data[key] == null || cents(data[key]))
     && optionalList(data.memberships, text)
     && object(data.weeks) && Object.entries(data.weeks).every(([key, week]) => dateKey(key) && object(week) && list(week.meals, meal)
@@ -112,14 +127,97 @@ function safeDocument(data) {
     && optionalList(data.receipts, x => object(x) && text(x.id) && dateKey(x.date) && text(x.store)
       && cents(x.total) && list(x.items, stock))
     && (data.budgets === undefined || object(data.budgets) && ['week', 'month'].every(key =>
-      object(data.budgets[key]) && Object.values(data.budgets[key]).every(cents)));
+      object(data.budgets[key]) && Object.values(data.budgets[key]).every(cents))
+      && (data.budgets.year === undefined || object(data.budgets.year) && Object.values(data.budgets.year).every(cents)))
+    && optionalList(data.consumption, row=>stock({...row, category:'Other'}) && dateKey(row.date))
+    && optionalList(data.mealRequests, row=>object(row) && text(row.id) && text(row.name) && text(row.requester) && dateKey(row.week))
+    && optionalList(data.menuTemplates, row=>object(row) && text(row.id) && text(row.name) && list(row.meals,meal))
+    && optionalList(data.watch, row=>stock(row) && text(row.id) && (row.target===null || cents(row.target)))
+    && optionalList(data.clipped,text);
 }
 export function updateAccount(current, { household, version }) {
+  if (!['owner', 'editor'].includes(current.role)) throw err(403, 'Your household role cannot edit this document.');
   if (!Number.isSafeInteger(version) || version < 0 || !safeDocument(household)) {
     throw err(400, 'The household document is invalid.');
   }
   const update = db.prepare('UPDATE members SET household=?, version=version+1 WHERE id=? AND version=?')
-    .run(JSON.stringify(household), current.id, version);
+    .run(JSON.stringify(household), current.ownerId, version);
   if (!update.changes) throw err(409, 'This household was updated in another session. Reload before saving again.');
   return { version: version + 1 };
+}
+const roles = ['editor','shopper','viewer'];
+export function familyMembers(current) {
+  const account = db.prepare('SELECT email FROM members WHERE id=?').get(current.ownerId);
+  return [{ email: account.email, role: 'owner' },
+    ...db.prepare('SELECT members.email, role FROM family_links JOIN members ON members.id=member WHERE owner=? ORDER BY email')
+      .all(current.ownerId)];
+}
+export function familyInvite(current, role) {
+  if (current.role !== 'owner' || !roles.includes(role)) throw err(403, 'Only the household owner can invite members.');
+  if (familyMembers(current).length >= 30) throw err(409, 'This household has reached its member limit.');
+  db.prepare('DELETE FROM family_invites WHERE expires<=?').run(Date.now());
+  const token = secret();
+  db.prepare('INSERT INTO family_invites VALUES (?,?,?,?)').run(hash(token), current.id, role, Date.now() + 24 * 60 * 60_000);
+  return { token, expiresInHours: 24 };
+}
+export function manageFamily(current, email, role) {
+  if (current.role !== 'owner') throw err(403, 'Only the household owner can change permissions.');
+  if (!text(email) || !roles.includes(role) && role !== 'remove') throw err(400, 'Choose a member and role.');
+  const row = db.prepare('SELECT member FROM family_links JOIN members ON members.id=member WHERE owner=? AND members.email=?')
+    .get(current.id, email);
+  if (!row) throw err(404, 'Household member was not found.');
+  if (role === 'remove') {
+    db.prepare('DELETE FROM family_links WHERE member=?').run(row.member);
+    db.prepare('DELETE FROM sessions WHERE member=?').run(row.member);
+  } else db.prepare('UPDATE family_links SET role=? WHERE member=?').run(role, row.member);
+  return familyMembers(current);
+}
+function patchFamily(current, mutate) {
+  const latest = db.prepare('SELECT household,version FROM members WHERE id=?').get(current.ownerId);
+  if (!latest?.household) throw err(409, 'Ask the owner to save the household profile before collaborating.');
+  const document = JSON.parse(latest.household);
+  mutate(document);
+  db.prepare('UPDATE members SET household=?,version=version+1 WHERE id=? AND version=?')
+    .run(JSON.stringify(document), current.ownerId, latest.version);
+  return loadAccount(current.id);
+}
+export function sharedChecklist(current, body) {
+  if (current.role === 'viewer') throw err(403, 'Viewers cannot check shopping items.');
+  if (!dateKey(body.week) || !text(body.id) || !body.id || body.id.length > 500 || !body.id.includes('|')
+    || typeof body.checked !== 'boolean') throw err(400, 'The checklist change is invalid.');
+  return patchFamily(current, document => {
+    const week = document.weeks[body.week];
+    if (!week) throw err(404, 'The shared shopping week is not saved yet.');
+    const meals = week.meals.filter(meal=>!meal.review).map(meal=>({...meal,servings:meal.servings ?? document.household.size}));
+    const today = new Date().toISOString().slice(0,10);
+    const items = groceryList(meals.filter(meal=>!meal.restaurant), document.pantry.filter(item=>!item.expiration||item.expiration>=today),
+      [...week.manual, ...document.recurring]);
+    if (!items.some(item=>item.id===body.id && week.overrides[item.id]?.qty!==0) && !Object.hasOwn(week.checked,body.id)) {
+      throw err(404, 'This item is no longer on the shared list.');
+    }
+    const assigned = week.assignments?.[body.id];
+    if (current.role === 'shopper' && assigned && assigned !== current.email) throw err(403, 'This item is assigned to another shopper.');
+    week.checked[body.id] = body.checked;
+  });
+}
+export function mealRequest(current, body) {
+  if (current.role === 'viewer') throw err(403, 'Viewers cannot send meal requests.');
+  const name = text(body.name) ? body.name.trim().slice(0,100) : '';
+  if (!name || !dateKey(body.week)) throw err(400, 'Enter a meal and a week.');
+  return patchFamily(current, document => {
+    document.mealRequests ??= [];
+    if (document.mealRequests.length >= 100) throw err(409, 'Resolve a meal request before adding another.');
+    document.mealRequests.push({ id: randomUUID(), requester: current.email, name, week: body.week });
+  });
+}
+export async function deleteAccount(current, res, body) {
+  const actor = db.prepare('SELECT password FROM members WHERE id=?').get(current.id);
+  const [salt, digest] = actor.password.split(':');
+  if (!text(body.password) || body.password.length > 128
+    || !timingSafeEqual(await derive(body.password, salt, 64), Buffer.from(digest, 'hex'))) {
+    throw err(401, 'Password is incorrect.');
+  }
+  db.prepare('DELETE FROM members WHERE id=?').run(current.id);
+  setCookie(res, '', 0);
+  return { deleted: true };
 }

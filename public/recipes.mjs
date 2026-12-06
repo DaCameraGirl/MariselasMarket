@@ -33,6 +33,12 @@ export const recipes = [
   recipe('fruit', 'Apple slices and cheddar', 'Snacks', 10, [p('Apples', 4), d('Cheddar cheese', 8)], 'Slice apples and cheddar just before serving.', ['milk'], ['vegetarian'], ['apples and cheese']),
   recipe('popcorn', 'Stovetop popcorn', 'Snacks', 10, [s('Popcorn kernels', .5, 'cup'), s('Olive oil', 2, 'tbsp')], 'Heat oil and kernels in a covered pot. Shake occasionally and remove from heat when popping slows.', [], ['vegan','vegetarian'], ['popcorn']),
   recipe('smoothie', 'Banana berry smoothie', 'Snacks', 10, [p('Bananas', 2), f('Frozen blueberries', 12), d('Milk', 3, 'cup'), d('Greek yogurt', 6)], 'Blend the milk, fruit, and yogurt until smooth. Serve immediately.', ['milk'], ['vegetarian'], ['smoothie']),
+  { ...recipe('holiday-turkey','Holiday turkey and herbed potatoes','Dinner',105,[m('Turkey breast',3),p('Baby potatoes',2,'lb'),p('Green beans',1,'lb'),s('Olive oil',2,'tbsp'),p('Lemons',1)],
+    'Roast the seasoned turkey breast to an internal temperature of 165°F. Roast the potatoes until tender, and serve with steamed green beans.'),
+    occasions:['Thanksgiving','Christmas','holiday'] },
+  { ...recipe('celebration-pasta','Celebration baked pasta','Dinner',50,[s('Penne',16),s('Marinara sauce',24),d('Mozzarella',12),p('Zucchini',2)],
+    'Cook the pasta and sauté the zucchini. Combine with marinara, top with mozzarella, and bake until bubbling.', ['wheat','milk'],['vegetarian']),
+    occasions:['birthday','Easter','celebration','New Year'] },
 ];
 
 const sides = [

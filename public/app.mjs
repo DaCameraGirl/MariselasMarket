@@ -1,7 +1,14 @@
-import { days, slots, units, categories, tidy, round } from './domain.mjs';
+import { days, slots, units, categories, tidy, round, keyText, groceryList } from './domain.mjs';
+import * as restaurantView from './restaurant-view.mjs';
 import { interpretMenu } from './recipes.mjs';
 import { state, persist, hasStorageIssue, addDays, dateKey, monday, library, emptyWeek, getWeek, listFor, replaceState, guestState, hasGuestData } from './state.mjs';
-import { gtinKey } from './pricing.mjs';
+import { gtinKey, buyLine } from './pricing.mjs';
+import { extractReceipt } from './receipt.mjs';
+import { extractPhoto, scanBarcode } from './media.mjs';
+import { importRecipeText, parseIngredientText, menuRequest, suggestMenu } from './meal-tools.mjs';
+import { storageAreas } from './pantry-tools.mjs';
+import { hasOffline, saveOffline, loadOffline, removeOffline } from './offline.mjs';
+import * as extraView from './expansion-view.mjs';
 import { ledger, validDate, centsFromField } from './household.mjs';
 import * as view from './views.mjs';
 
@@ -10,7 +17,14 @@ const $ = selector => document.querySelector(selector);
 const main = $('#main');
 const modal = $('#modal');
 const announcement = $('#notice');
-const routes = new Set(['home', 'planner', 'recipes', 'grocery', 'pantry', 'basket', 'budget', 'integrations']);
+const routes = new Set(['home', 'planner', 'recipes', 'grocery', 'pantry', 'basket', 'budget', 'integrations', 'savings', 'safety', 'warehouse', 'cook-order']);
+const dining = { status:null, offers:null, result:null, cook:null, busy:false, error:'' };
+let promotionData = null, promotionsError = '', watched = null, recallData = null, recallError = '', recallQuery = '', labels = [];
+let menuDraftQuote = null;
+let family = [], syncingChecklist = false, refreshingAccount = false;
+let theme = 'system';
+try { theme = localStorage.getItem('mariselas-market.theme') || 'system'; } catch {}
+document.documentElement.dataset.theme = theme;
 let account = { email: null, privateMode: true, version: 0 };
 let accountReady = false;
 let pendingSave = null;
@@ -48,23 +62,28 @@ function render() {
   const list = listFor(week);
   const content = {
     home: () => view.home(weekKey, week, list),
-    planner: () => view.planner(weekKey, week),
+    planner: () => view.planner(weekKey, week, account),
     recipes: () => view.recipePage(recipeFilter, favoritesOnly),
-    grocery: () => view.grocery(weekKey, week, list),
-    pantry: view.pantry,
-    basket: () => view.basket(list, { ...market, checked: week.checked }),
+    grocery: () => view.grocery(weekKey, week, list, account),
+    pantry: () => view.pantry(extraView.pantryDetails()),
+    basket: () => view.basket(list, { ...market, checked: week.checked, targetBudget: week.targetBudget }),
     budget: () => view.budget(state.receipts, ledger(state.receipts, state.budgets, receiptDay), receiptDay),
+    savings: () => extraView.savings(promotionData, promotionsError, watched),
+    safety: () => extraView.safety(recallData, recallError, recallQuery, labels),
+    warehouse: () => extraView.warehouse(warehouseOffers(), state.bulkSettings), 'cook-order':cookView,
     integrations: () => view.integrations(integrationData, integrationsError),
   };
   $('#account-button').textContent = account.email ? 'My account' : 'Account';
   if (!accountReady || account.privateMode && !account.email) {
     main.innerHTML = '<section class="panel"><h1>Marisela’s Market</h1><p class="muted">'
       + (accountReady ? 'Sign in with an invited household account to open the private market.' : 'Opening your market…') + '</p>'
-      + (accountReady ? '<div class="actions results">' + btn('Sign in', 'signin', 'primary') + btn('Create account', 'register') + '</div>' : '') + '</section>';
+      + (accountReady ? '<div class="actions results">' + btn('Sign in', 'signin', 'primary') + btn('Create account', 'register')
+        + (hasOffline() ? btn('Open offline copy', 'offline-open') : '') + '</div>' : '') + '</section>';
     return;
   }
   main.innerHTML = (syncError ? '<div class="info warn" role="status">' + html(syncError)
     + ' ' + btn('Retry save', 'sync', 'small quiet') + '</div>' : '') + (hasStorageIssue() ? '<p class="info warn">Browser storage is unavailable. Changes may be lost when this page closes.</p>' : '')
+    + (account.email && ['viewer','shopper'].includes(account.role) ? '<p class="info micro">Household access: ' + html(account.role) + '</p>' : '')
     + content[destination]();
   $('#header-location').textContent = state.location?.zip ?? 'Set location';
   $('#header-location').setAttribute('aria-label', state.location ? 'Change shopping location ' + state.location.zip : 'Set shopping location');
@@ -74,6 +93,7 @@ function render() {
   }
   document.title = (destination === 'home' ? '' : {
     planner: 'Meal planner', recipes: 'Recipes', grocery: 'Grocery list', pantry: 'Pantry', basket: 'BasketScout', budget: 'Budget', integrations: 'Retailer integrations',
+    savings: 'Savings', safety: 'Food safety', warehouse: 'Warehouse clubs', 'cook-order':'Cook or Order',
   }[destination] + ' | ') + 'Marisela’s Market';
 }
 function invalidatePrices() {
@@ -124,6 +144,11 @@ function activateAccount(info) {
   syncError = '';
   market.discovery = null;
   integrationData = null;
+  promotionData = null;
+  labels = [];
+  watched = null;
+  Object.assign(dining,{status:null,offers:null,result:null,cook:null,error:''});
+  family = [];
   invalidatePrices();
   render();
 }
@@ -138,18 +163,21 @@ function credentials(register = false) {
     modal.close();
     activateAccount(info);
     updateStatus();
-    if (['integrations', 'basket'].includes(route())) loadIntegrations();
+    loadDestination();
     if (!info.household && hasGuestData()) report('You can import your previous local household from My account.');
   });
 }
 function openAccount() {
   if (!account.email) {
     dialog('Your household account', '<p class="muted">Sign in to keep your lists, budgets and meal plans across devices.</p><div class="actions results">'
-      + btn('Sign in', 'signin', 'primary') + btn('Create account', 'register') + '</div>');
+      + btn('Sign in', 'signin', 'primary') + btn('Create account', 'register')
+      + (!account.privateMode ? btn('Export local household','export-account','small') : '') + '</div>');
     return;
   }
   dialog('My account', '<p>' + html(account.email) + '</p><div class="actions results">'
     + btn('Household profile', 'household', 'small') + btn('Sign out', 'signout', 'small')
+    + btn('Family sharing', 'family', 'small') + btn('Export my data', 'export-account', 'small')
+    + btn('Save offline copy', 'offline-save', 'small') + btn('Delete my account', 'delete-account', 'small danger')
     + (!account.household && hasGuestData() && account.version === 0 && !pendingSave
       ? btn('Import local household', 'import-guest', 'small') : '') + '</div>');
 }
@@ -196,6 +224,8 @@ function editor(title, fields, submitLabel, onSubmit, extra = '') {
 function confirmAction(title, description, label, execute) {
   editor(title, '<p>' + html(description) + '</p>', label, () => { execute(); modal.close(); });
 }
+const photoInputs = kind => '<div class="photo-actions"><label>Take a photo<input type="file" accept="image/*" capture="environment" data-image="' + kind
+  + '"></label><label>Upload a photo<input type="file" accept="image/*" data-image="' + kind + '"></label></div>';
 const stockFields = item => '<div class="form-grid">' + field('Item name', 'name', item.name, 'required maxlength="100"')
   + select('Category', 'category', categories, item.category ?? 'Other')
   + field('Quantity', 'qty', item.qty ?? 1, 'type="number" min=".001" max="100000" step="any" required')
@@ -203,13 +233,16 @@ const stockFields = item => '<div class="form-grid">' + field('Item name', 'name
   + field('Preferred brand', 'brand', item.brand, 'maxlength="80"')
   + field('Preferred package size', 'size', item.size, 'maxlength="50" placeholder="e.g. 16 oz"')
   + field('Exact UPC or GTIN', 'upc', item.upc, 'maxlength="20" inputmode="numeric"')
-  + check('Allow other brands', 'generic', item.generic !== false) + '</div>';
+  + check('Allow other brands', 'generic', item.generic !== false) + '</div>'
+  + '<label>Product matching<select name="matchMode" aria-label="Product matching"><option value="review-equivalents">Review equivalent products</option>'
+  + '<option value="exact-name"' + (item.matchMode==='exact-name'?' selected':'') + '>Exact product name</option></select></label>';
 function readStock(data) {
   if (!tidy(data.get('name'))) throw new Error('Enter an item name.');
   const upc = tidy(data.get('upc'));
   if (upc && !gtinKey(upc)) throw new Error('Enter a valid UPC or GTIN including its check digit.');
   return { name: tidy(data.get('name')), qty: asNumber(data, 'qty'), unit: data.get('unit'),
-    category: data.get('category'), brand: tidy(data.get('brand')), size: tidy(data.get('size')), generic: data.has('generic'), upc };
+    category: data.get('category'), brand: tidy(data.get('brand')), size: tidy(data.get('size')), generic: data.has('generic'), upc,
+    matchMode: data.get('matchMode') === 'exact-name' ? 'exact-name' : 'review-equivalents' };
 }
 function editStock(type, itemId) {
   const week = currentWeek();
@@ -217,8 +250,15 @@ function editStock(type, itemId) {
   const item = itemId ? (type === 'grocery' ? currentList() : list).find(item => item.id === itemId) : null;
   if (itemId && !item) return;
   const label = type === 'pantry' ? 'pantry item' : type === 'recurring' ? 'recurring item' : 'grocery item';
-  editor((item ? 'Edit ' : 'Add ') + label, stockFields(item ?? { unit: type === 'pantry' ? 'each' : 'pack' }), item ? 'Save item' : 'Add item', data => {
+  const details = type === 'pantry' ? '<div class="form-grid">' + select('Storage area', 'storage', storageAreas, item?.storage ?? 'Pantry')
+    + field('Package label date', 'expiration', item?.expiration ?? '', 'type="date"')
+    + field('Low stock threshold', 'lowStock', item?.lowStock ?? '', 'type="number" min="0" step="any"')
+    + field('Lot or batch number', 'lot', item?.lot ?? '', 'maxlength="60"') + '</div>' : '';
+  editor((item ? 'Edit ' : 'Add ') + label, stockFields(item ?? { unit: type === 'pantry' ? 'each' : 'pack' }) + details
+    + '<details><summary>Scan a product barcode</summary>' + photoInputs('barcode') + '</details>', item ? 'Save item' : 'Add item', data => {
     const updated = readStock(data);
+    if (type === 'pantry') Object.assign(updated, { storage: data.get('storage'), expiration: data.get('expiration') || null,
+      lowStock: data.get('lowStock') === '' ? null : Number(data.get('lowStock')), lot: tidy(data.get('lot')) });
     if (item && type === 'grocery') week.overrides[item.id] = updated;
     else if (item) Object.assign(item, updated);
     else list.push({ ...updated, id: id() });
@@ -250,6 +290,7 @@ function recipeData(data) {
   const name = tidy(data.get('name'));
   if (!name) throw new Error('Enter a name.');
   return { name, slot: data.get('slot'), baseServings: asNumber(data, 'base'), instructions: data.get('instructions').trim(),
+    minutes: data.get('minutes') ? asNumber(data,'minutes') : null, complexity: data.get('complexity') || 'Simple',
     ingredients: parseIngredients(data.get('ingredients')), allergens: data.get('allergens').split(',').map(tidy).filter(Boolean),
     dietary: [...(data.has('vegetarian') || data.has('vegan') ? ['vegetarian'] : []), ...(data.has('vegan') ? ['vegan'] : [])] };
 }
@@ -257,6 +298,8 @@ function recipeFields(recipe, showSlot = true) {
   return '<div class="form-grid">' + field('Name', 'name', recipe.name, 'required maxlength="100"')
     + (showSlot ? select('Meal type', 'slot', slots, recipe.slot) : '')
     + field('Base recipe servings', 'base', recipe.baseServings || 4, 'required type="number" min="1" max="100"')
+    + field('Total time in minutes', 'minutes', recipe.minutes ?? '', 'type="number" min="1" max="1440"')
+    + select('Prep complexity', 'complexity', ['Simple','Intermediate','Project'], recipe.complexity ?? 'Simple')
     + field('Allergens, separated by commas', 'allergens', recipe.allergens?.join(', '), 'maxlength="200"')
     + check('Vegetarian', 'vegetarian', recipe.dietary?.includes('vegetarian')) + check('Vegan', 'vegan', recipe.dietary?.includes('vegan')) + '</div>'
     + ingredientsInput(recipe.ingredients ?? []) + textBox('Preparation instructions', 'instructions', recipe.instructions, 'rows="3" maxlength="3500"');
@@ -265,6 +308,7 @@ function mealFrom(recipe, day, slot, name, leftover = false) {
   return { id: id(), day, slot, name: recipe?.name ?? name, recipeId: recipe?.id ?? null,
     servings: null, baseServings: recipe?.baseServings ?? state.household.size,
     ingredients: structuredClone(recipe?.ingredients ?? []), instructions: recipe?.instructions ?? '',
+    minutes: recipe?.minutes ?? null, complexity: recipe?.complexity ?? 'Simple',
     allergens: recipe?.allergens ?? [], dietary: recipe?.dietary ?? [],
     leftover, review: !leftover && !recipe };
 }
@@ -306,12 +350,13 @@ function chooseMeal(day, slot) {
       editMeal(mealFrom(recipe, day, slot, ''));
     });
 }
-function editRecipe(recipe = null) {
-  editor(recipe ? 'Edit custom recipe' : 'Create recipe', recipeFields(recipe ?? { slot: 'Dinner' }), 'Save recipe', data => {
+function editRecipe(recipe = null, draft = null) {
+  editor(recipe ? 'Edit custom recipe' : 'Create recipe', (draft?.unresolved?.length ? '<p class="info warn">Review these entries and add them manually: '
+      + html(draft.unresolved.join('; ')) + '</p>' : '') + recipeFields(recipe ?? draft ?? { slot: 'Dinner' }), 'Save recipe', data => {
     const updated = recipeData(data);
     if (!updated.ingredients.length) throw new Error('Enter at least one ingredient.');
     if (recipe) Object.assign(recipe, updated);
-    else state.custom.push({ ...updated, id: id(), minutes: null });
+    else state.custom.push({ ...updated, id: id(), ...(draft?.sourceUrl ? { sourceUrl: draft.sourceUrl } : {}) });
     modal.close();
     save({ priced: false });
     report('Recipe saved.');
@@ -387,6 +432,9 @@ async function api(path, data) {
   return body;
 }
 function setPlace(place, radius) {
+  Object.assign(dining,{offers:null,result:null,cook:null,error:''});
+  promotionData = null;
+  watched = null;
   state.location = { city: place.city, state: place.state, zip: place.zip };
   state.radius = radius;
   market.discovery = null;
@@ -442,8 +490,11 @@ function optimizer() {
   const fee = value => value === null ? '' : (value / 100).toFixed(2);
   const money = 'type="number" min="0" max="1000" step=".01"';
   const memberships = (integrationData ?? []).filter(row => row.id !== 'instacart');
-  editor('Basket trip settings', '<div class="form-grid">' + select('Maximum orders or stops', 'stops', [1, 2, 3], state.maxStops)
+  editor('Basket trip settings', '<div class="form-grid">' + select('Maximum orders or stops', 'stops', [1, 2, 3, 4, 5], state.maxStops)
     + field('Cost per extra stop, USD', 'cost', fee(state.stopCost), money)
+    + field('Minimum savings per extra stop, USD', 'minimum', fee(state.minimumSavings), money)
+    + field('Average driving speed, mph', 'speed', state.averageMph, 'required type="number" min="5" max="85"')
+    + field('Minutes per pickup stop', 'minutes', state.stopMinutes, 'required type="number" min="0" max="120"')
     + field('Driving cost per mile, USD', 'mile', fee(state.mileCents), money)
     + field('Pickup fee when unknown, USD', 'pickup', fee(state.pickupFeeCents), money)
     + field('Delivery fee when unknown, USD', 'delivery', fee(state.deliveryFeeCents), money) + '</div>'
@@ -455,6 +506,9 @@ function optimizer() {
   'Save trip settings', data => {
     state.maxStops = asNumber(data, 'stops');
     state.stopCost = centsFromField(data.get('cost')) ?? 0;
+    state.minimumSavings = centsFromField(data.get('minimum')) ?? 0;
+    state.averageMph = asNumber(data, 'speed');
+    state.stopMinutes = asNumber(data, 'minutes');
     state.mileCents = centsFromField(data.get('mile')) ?? 0;
     state.pickupFeeCents = centsFromField(data.get('pickup'));
     state.deliveryFeeCents = centsFromField(data.get('delivery'));
@@ -478,9 +532,9 @@ async function discover() {
     render();
   }
 }
-async function price() {
+async function price(override, context) {
   if (!state.location) return editLocation();
-  const items = unchecked();
+  const items = override ?? unchecked();
   if (!items.length || market.pricing) return;
   invalidatePrices();
   const epoch = marketEpoch;
@@ -494,7 +548,7 @@ async function price() {
         return item?.upc && gtinKey(item.upc) === (gtinKey(offer.gtin) ?? gtinKey(offer.upc));
       });
       for (const offer of accepted) market.approved.add(view.offerKey(offer));
-      market.prices = { ...result, time: Date.now() };
+      market.prices = { ...result, time: Date.now(), search: override ?? null, context };
     }
   } finally {
     if (marketEpoch === epoch) market.pricing = false;
@@ -576,9 +630,9 @@ async function loadIntegrations() {
 }
 function editBudget(data) {
   const period = data.period;
-  if (!['week', 'month'].includes(period)) return;
+  if (!['week', 'month', 'year'].includes(period)) return;
   const entry = ledger(state.receipts, state.budgets, receiptDay)[period];
-  editor(period === 'week' ? 'Weekly budget' : 'Monthly budget',
+  editor(({ week:'Weekly budget', month:'Monthly budget', year:'Annual budget' })[period],
     field('Budget in USD', 'limit', entry.limit === null ? '' : (entry.limit / 100).toFixed(2), 'inputmode="decimal"')
     + '<p class="muted micro">Leave the amount blank to remove this period’s budget.</p>', 'Save budget', fields => {
     const amount = centsFromField(fields.get('limit'));
@@ -588,20 +642,31 @@ function editBudget(data) {
     save({ priced: false });
   });
 }
-function editReceipt(receipt) {
-  editor(receipt ? 'Edit receipt' : 'Enter receipt', '<div class="form-grid">'
-    + field('Purchase date', 'date', receipt?.date ?? (receiptDay <= dateKey(new Date()) ? receiptDay : dateKey(new Date())),
+function editReceipt(receipt, imported) {
+  const draft=receipt ?? imported ?? {};
+  const restaurant=draft.type==='restaurant';
+  const title=restaurant?(receipt?'Edit restaurant receipt':'Record restaurant order'):(receipt?'Edit receipt':'Enter receipt');
+  const money=value=>value==null?'':(value/100).toFixed(2);
+  editor(title, (imported&&!restaurant?'<p class="info warn">Review the amounts, quantities and any discounts from the image before saving.</p>':'')
+    + '<div class="form-grid">' + field('Purchase date', 'date', draft.date ?? (receiptDay <= dateKey(new Date()) ? receiptDay : dateKey(new Date())),
       'type="date" required max="' + dateKey(new Date()) + '"')
-    + field('Retailer or store', 'store', receipt?.store ?? '', 'required maxlength="100"')
-    + field('Actual amount paid, USD', 'total', receipt ? (receipt.total / 100).toFixed(2) : '', 'required inputmode="decimal"') + '</div>'
-    + textBox('Purchased items', 'items', ingredientText(receipt?.items ?? []), 'rows="6" maxlength="24000"')
-    + '<p class="muted micro">Optional. Enter one line per item in quantity | unit | name | category format. Categories include '
+    + field('Retailer or store', 'store', draft.store, 'required maxlength="100"')
+    + field('Actual amount paid, USD', 'total', money(draft.total), 'required inputmode="decimal"')
+    + field('Tax from receipt, USD','tax',money(draft.tax),'inputmode="decimal"')
+    + field('Discounts recorded on receipt, USD','discounts',money(draft.discounts),'inputmode="decimal"')
+    + field('Expected checkout, USD','expected',money(draft.expected),'inputmode="decimal"')
+    + select('Spending type','type',['groceries','restaurant'],draft.type??'groceries')
+    + select('Restaurant fulfillment','method',['Pickup','Delivery','Dine in'],draft.method??'Pickup') + '</div>'
+    + textBox('Purchased items', 'items', receiptItemsText(draft.items ?? []), 'rows="6" maxlength="24000"')
+    + '<p class="muted micro">One item per line: quantity | unit | name | category | paid amount | UPC | lot | brand. Only the first four fields are required. Categories include '
     + html(categories.join(', ')) + '.</p>' + (!receipt ? check('Add these purchased quantities to the pantry', 'pantry', false) : ''),
   'Save receipt', fields => {
     const date = fields.get('date'), store = tidy(fields.get('store')), total = centsFromField(fields.get('total'));
     if (!validDate(date) || date > dateKey(new Date()) || !store || total === null) throw new Error('Enter a valid date, retailer, and amount paid.');
-    const items = parseIngredients(fields.get('items'));
-    const record = { id: receipt?.id ?? id(), date, store, total, items };
+    const items = parseReceiptLines(fields.get('items'));
+    const record = { id: receipt?.id ?? id(), date, store, total, items, tax:centsFromField(fields.get('tax')),
+      discounts:centsFromField(fields.get('discounts')), expected:centsFromField(fields.get('expected')),
+      type:fields.get('type'), method:fields.get('type')==='restaurant'?fields.get('method'):null };
     if (receipt) state.receipts[state.receipts.indexOf(receipt)] = record;
     else state.receipts.push(record);
     const stockPantry = !receipt && fields.has('pantry') && items.length > 0;
@@ -613,7 +678,539 @@ function editReceipt(receipt) {
     save({ priced: stockPantry });
   }, receipt ? btn('Delete receipt', 'receipt-remove', 'quiet danger', attr('id', receipt.id)) : '');
 }
+function receiptItemsText(items) {
+  return items.map(item => [item.qty, item.unit, item.name, item.category, item.paidCents == null ? '' : (item.paidCents / 100).toFixed(2),
+    item.upc ?? '', item.lot ?? '', item.brand ?? ''].join(' | ').replace(/(?:\s*\|\s*)+$/, '')).join('\n');
+}
+function parseReceiptLines(text) {
+  return text.split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map((line,index)=>{
+    const pieces = line.split('|').map(tidy);
+    if (pieces.length > 8) throw new Error('Review receipt line ' + (index+1) + '.');
+    const [item] = parseIngredients(pieces.slice(0,4).join('|'));
+    const [paid,bar,lot,brand] = pieces.slice(4);
+    if (bar && !gtinKey(bar)) throw new Error('Review the UPC on receipt line ' + (index+1) + '.');
+    return { ...item, paidCents: centsFromField(paid), upc: bar ?? '', lot: lot ?? '', brand: brand ?? '' };
+  });
+}
+function imageEntry(title, kind, help) {
+  dialog(title, '<p>' + html(help) + '</p>' + photoInputs(kind) + '<p class="photo-status micro muted" role="status"></p>');
+}
+async function acceptImage(input) {
+  const file = input.files?.[0];
+  if (!file) return;
+  const form = input.closest('form');
+  const frame = input.closest('.panel');
+  const status = frame.querySelector('.photo-status') ?? form?.querySelector('.message');
+  input.disabled = true;
+  if (status) status.textContent = 'Reading the image on this device…';
+  try {
+    const result = input.dataset.image === 'barcode' ? await scanBarcode(file) : await extractPhoto(file, progress => {
+      if (status) status.textContent = 'Reading image · ' + progress + '%';
+    });
+    if (!modal.open || !modal.contains(input)) return;
+    if (input.dataset.image === 'barcode') {
+      if (!gtinKey(result)) throw new Error('The scanned barcode is unsupported.');
+      form.elements.upc.value = result;
+      if (status) status.textContent = '';
+      report('Barcode scanned. Check the digits before saving.');
+    } else if (input.dataset.image === 'receipt') {
+      editReceipt(null, extractReceipt(result));
+      report('Review extracted fields before saving.');
+    } else editRecipe(null, { ...importRecipeText(result), slot: 'Dinner' });
+  } catch (error) {
+    if (status) status.textContent = error.message;
+    else report(error.message);
+  } finally { input.disabled = false; input.value = ''; }
+}
+function recipeImport() {
+  dialog('Import a recipe', '<div class="actions">'
+    + btn('Paste recipe text','recipe-paste','primary') + btn('Read a photo','recipe-photo') + btn('Import approved link','recipe-link') + '</div>');
+}
+function useRecipeLink() {
+  editor('Import a recipe link', field('Approved recipe URL','url','','type="url" required maxlength="1800"'), 'Review recipe', async data => {
+    const imported = await api('recipe-link', { url: data.get('url') });
+    editRecipe(null, { ...imported, slot: 'Dinner', ingredients: imported.ingredientText.map(parseIngredientText).filter(Boolean),
+      unresolved: imported.ingredientText.filter(line=>!parseIngredientText(line)) });
+  });
+}
+function generateMenu() {
+  editor('Suggest my week', textBox('Household request','request','Plan dinners and school lunches for '+state.household.size+' people using what is already in my pantry.',
+    'rows="4" required maxlength="600"') + '<p class="muted micro">Mention a budget, meal types, prep time, pantry ingredients, leftovers or an occasion. Only a complete verified checkout can validate affordability.</p>',
+  'Review suggestions', data => {
+    const constraints = menuRequest(data.get('request'), state.household);
+    const deals = new Set((promotionData?.promotions ?? []).filter(row=>Date.parse(row.expires)>Date.now()).map(row=>keyText(row.product)));
+    const rows = suggestMenu(library(), state.pantry, constraints, dateKey(new Date()), {
+      acceptable: recipe => view.conflicts(recipe).length === 0,
+      deals,
+    });
+    if (!rows.length) throw new Error('No recipe matched the constraints. Adjust the time or household preferences.');
+    const draft = [];
+    for (const row of rows) {
+      const source = draft.find(meal => meal.day === row.leftFromDay && meal.slot === row.slot);
+      draft.push({ ...mealFrom(row.recipe,row.day,row.slot,source ? 'Leftover ' + source.name : 'Leftovers', !row.recipe),
+        servings: row.servings, leftoverFrom: source?.id ?? null, occasion: constraints.occasion });
+    }
+    const missing = constraints.slots.filter(slot=>rows.filter(row=>row.slot===slot).length<7);
+    menuDraftQuote = { draft, budget:constraints.budgetCents };
+    editor('Review suggested menu',
+      (constraints.occasion ? '<p class="pill">' + html(constraints.occasion) + '</p>' : '')
+      + (constraints.budgetCents !== null ? '<p class="info warn">Requested budget ' + view.usd(constraints.budgetCents)
+        + '. Affordability is unverified. Add the menu and run BasketScout to see available prices.</p>' : '')
+      + (missing.length ? '<p class="info warn">Some ' + html(missing.join(', ')) + ' slots have no eligible recipe.</p>' : '')
+      + '<ul class="row-list">' + draft.map(meal=>'<li class="list-row">'+html(days[meal.day]+' · '+meal.slot+' · '+meal.name+' · '+meal.servings+' servings')+'</li>').join('')+'</ul>',
+    'Add suggested meals', ()=>{
+      currentWeek().meals.push(...draft);
+      if (constraints.budgetCents !== null) currentWeek().targetBudget = constraints.budgetCents;
+      modal.close(); save();
+    }, btn('Price suggested menu', 'price-menu-draft','small'));
+  });
+}
+async function priceMenuDraft() {
+  if(!menuDraftQuote)return;
+  if(!state.location){ report('Set your shopping ZIP before pricing this menu.'); return; }
+  const {draft,budget}=menuDraftQuote;
+  const items=groceryList(draft,state.pantry.filter(item=>!item.expiration||item.expiration>=dateKey(new Date())));
+  if(!items.length){
+    dialog('Menu ingredient checkout','<p>Your recorded pantry covers the menu ingredients. No additional grocery purchase is expected.</p>');
+    return;
+  }
+  modal.close();
+  location.hash='#basket';
+  await price(items,{label:'Suggested menu ingredients',budget});
+}
+function copyWeekMeals(meals) {
+  const keys = new Map(meals.map(meal=>[meal.id,id()]));
+  return meals.map(meal=>({ ...structuredClone(meal), id: keys.get(meal.id), leftoverFrom: keys.get(meal.leftoverFrom) ?? null }));
+}
+function menuTemplates() {
+  dialog('Reusable menus', '<div class="actions">' + btn('Save current week as menu','menu-save','primary',currentWeek().meals.length ? '' : 'disabled') + '</div>'
+    + (state.menuTemplates.length ? '<ul class="row-list">' + state.menuTemplates.map(menu=>'<li class="list-row"><strong class="detail">'
+      +html(menu.name)+'</strong>'+btn('Add to week','menu-apply','small',attr('id',menu.id))
+      +btn('Delete','menu-delete','small quiet',attr('id',menu.id))+'</li>').join('')+'</ul>' : '<p class="muted">Save a menu to reuse meals and leftovers later.</p>'));
+}
+function pantryUse(row) {
+  if (!row) return;
+  editor('Record pantry use', '<p>' + html(row.name+' · '+row.qty+' '+row.unit+' on hand') + '</p>'
+    + field('Quantity used','qty','','type="number" min=".001" max="'+html(row.qty)+'" step="any" required')
+    + '<p class="muted micro">Record actual use to improve restocking estimates.</p>', 'Record quantity', data=>{
+    const qty = asNumber(data,'qty');
+    if (!(qty>0 && qty<=row.qty)) throw new Error('Enter a quantity within current stock.');
+    row.qty = Math.max(0, round(row.qty-qty));
+    state.consumption.push({ name:row.name, barcode:row.upc ?? '', qty, unit:row.unit, date:dateKey(new Date()) });
+    if(state.consumption.length>1000) state.consumption.splice(0,state.consumption.length-1000);
+    modal.close(); save();
+  });
+}
+async function loadRecalls() {
+  recallError = '';
+  try { recallData = await api('recalls'); }
+  catch(error) { recallError=error.message; }
+  if (route()==='safety') render();
+}
+async function loadPromotions() {
+  if (!state.location) return editLocation();
+  promotionsError='';
+  try { promotionData = await api('promotions?'+new URLSearchParams({zip:state.location.zip,radius:state.radius})); }
+  catch(error) { promotionsError=error.message; }
+  if(route()==='savings') render();
+}
+function recallLabel() {
+  editor('Check a product label','<div class="form-grid">'+field('Product name','name','','required maxlength="100"')
+    +field('Brand','brand','','maxlength="80"')+field('UPC or GTIN','upc','','maxlength="20" inputmode="numeric"')
+    +field('Lot or batch','lot','','maxlength="60"')+field('Purchase date','purchaseDate','','type="date"')+'</div>'
+    +'<details><summary>Scan a barcode</summary>'+photoInputs('barcode')+'</details>', 'Check loaded notices', data=>{
+    const values=Object.fromEntries(data);
+    if (values.upc&&!gtinKey(values.upc)) throw new Error('Enter a valid UPC or GTIN.');
+    if (!tidy(values.name)) throw new Error('Enter a product name.');
+    labels.push(values); recallQuery=''; modal.close(); render();
+  });
+}
+function watchEditor(item) {
+  editor(item?'Edit price watch':'Follow a product',stockFields(item ?? {unit:'pack',qty:1})+
+    field('Target price per package, USD','target',item?.target == null ? '' : (item.target/100).toFixed(2),'inputmode="decimal"')
+    +'<p class="muted micro">A verified UPC is required before BasketScout can alert you about a specific product.</p>', 'Save watch', data=>{
+    const value=readStock(data);
+    if (!gtinKey(value.upc)) throw new Error('Enter the product’s exact UPC or GTIN.');
+    const record={...value,id:item?.id ?? id(),target:centsFromField(data.get('target'))};
+    if (item) Object.assign(item,record); else state.watch.push(record);
+    watched=null; modal.close(); save({priced:false});
+  },item?btn('Remove watch','watch-remove','quiet danger',attr('id',item.id)):'');
+}
+async function checkWatched(monitor=false) {
+  if (!state.location) { if(!monitor)editLocation(); return; }
+  if (!state.watch.length) { if(!monitor)report('Add a watched product first.'); return; }
+  const items=state.watch.slice(0,100);
+  const result=await api('prices',{zip:state.location.zip,radius:state.radius,items,preferredStores:state.preferred.slice(0,100),monitor});
+  if(monitor&&!result.offers.length)return;
+  const checkedNow=Date.now();
+  watched=Object.fromEntries(items.map(item=>{
+    const offer=result.offers.filter(row=>row.lineId===item.id&&gtinKey(item.upc)===(gtinKey(row.gtin)??gtinKey(row.upc))
+      && (!row.membershipRequired || state.memberships.includes(row.retailerId))).sort((a,b)=>a.priceCents-b.priceCents)[0];
+    const message = !offer ? 'Verified price unavailable'
+      : item.target!==null && offer.priceCents<=item.target ? 'Target reached · '+view.usd(offer.priceCents)
+        : offer.previousObservation && offer.previousObservation.cents>offer.priceCents ? 'Price drop · '+view.usd(offer.priceCents)+' from '+view.usd(offer.previousObservation.cents)
+          : view.usd(offer.priceCents)+' per package';
+    return [item.id,{offer,message,checkedNow}];
+  })); render();
+}
+function arbitrarySearch() {
+  if (!state.location) return editLocation();
+  editor('Search authorized retailers',stockFields({qty:1,unit:'pack'})
+    + '<details><summary>Scan a product barcode</summary>' + photoInputs('barcode') + '</details>','Find product prices',async fields=>{
+    const item={...readStock(fields),id:'search:'+id()};
+    modal.close(); await price([item]);
+  });
+}
+function websiteTheme() {
+  editor('Appearance',select('Theme','theme',['system','light','dark'],theme),'Save appearance',data=>{
+    theme=data.get('theme');document.documentElement.dataset.theme=theme;
+    try { localStorage.setItem('mariselas-market.theme',theme); } catch {}
+    modal.close();
+  });
+}
+function offlinePrompt(saveCopy) {
+  if (!saveCopy&&!hasOffline()) return dialog('Offline copy','<p>Use My account to save an encrypted copy of this week’s menu and list for this device.</p>'
+    +(account.email?btn('Save offline copy','offline-save','primary'):''));
+  editor(saveCopy?'Save offline copy':'Open offline copy',
+    '<p>'+(saveCopy?'Save this week’s menu and list on this device. Keep the passphrase available offline.':'Enter the passphrase used to save the copy.')+'</p>'
+    +field('Offline passphrase','passphrase','','type="password" required minlength="12" maxlength="128" autocomplete="off"'),
+    saveCopy?'Save encrypted copy':'Unlock copy',async data=>{
+      if(saveCopy) {
+        await saveOffline({savedAt:new Date().toISOString(),week:view.weekLabel(weekKey),
+          meals:currentWeek().meals.map(({day,slot,name})=>({day,slot,name})),
+          list:currentList().map(({name,qty,unit,category})=>({name,qty,unit,category})),
+          menus:state.menuTemplates.map(menu=>({name:menu.name,meals:menu.meals.map(({day,slot,name})=>({day,slot,name}))})),
+          savedLists:state.saved.map(copy=>({name:copy.name,list:copy.items.map(({name,qty,unit,category})=>({name,qty,unit,category}))}))
+        },data.get('passphrase'));
+        modal.close();report('Offline copy saved on this device.');
+      } else dialog('Offline menu and shopping list',extraView.offlineView(await loadOffline(data.get('passphrase'))));
+    },!saveCopy?btn('Remove offline copy','offline-remove','small danger'):'');
+}
+function warehouseOffers() {
+  const quotes=market.prices;
+  if(!quotes) return [];
+  const map=new Map((quotes.search??unchecked()).map(row=>[row.id,row]));
+  const settings={now:Date.now(),bulk:state.bulk,memberships:state.memberships,joinMemberships:state.joinMemberships,clipped:state.clipped};
+  return quotes.offers.filter(offer=>market.approved.has(view.offerKey(offer))&&map.has(offer.lineId))
+    .map(offer=>buyLine(map.get(offer.lineId),offer,settings)).filter(Boolean);
+}
+function bulkSettings() {
+  const current=state.bulkSettings;
+  editor('Warehouse storage and use',field('Packages you can store','packs',current.maxPacks??'','type="number" min="1" max="1000"')
+    +field('Household use each week, in the grocery line’s unit','weekly',current.weekly??'','type="number" min=".001" step="any"')
+    +field('Maximum quantity you can store, in the grocery line’s unit','maxUnits',current.maxUnits??'','type="number" min=".001" step="any"')
+    +select('Storage type','storage',['Pantry','Refrigerator','Freezer'],current.storage??'Pantry')
+    +field('Maximum weeks of stock','weeks',current.weeks??'','type="number" min="1" max="104"')
+    +field('Expected comparable purchases per year','annual',current.annual??'','type="number" min="1" max="365"'),
+    'Save storage settings',data=>{
+      const get=key=>data.get(key)===''?null:Number(data.get(key));
+      Object.assign(current,{maxPacks:get('packs'),maxUnits:get('maxUnits'),storage:data.get('storage'),
+        weekly:get('weekly'),weeks:get('weeks'),annual:get('annual')});
+      modal.close(); save({priced:false});
+    });
+}
+function routeChecklist(data) {
+  const option=lastBasketOptions().find(row=>String(row.stops)+':'+String(row.total===null)===data.id);
+  if(!option) return report('Refresh prices to view this shopping checklist.');
+  const content=extraView.checklistView(option);
+  dialog('Store checklists',content+'<div class="actions results">'+btn('Print store checklists','print-route','small')+'</div>');
+}
+function lastBasketOptions() {
+  return view.basketPlan(currentList(),{...market,checked:currentWeek().checked,targetBudget:currentWeek().targetBudget}).comparison?.options ?? [];
+}
+function printSections() {
+  const printed=$('#printout');
+  printed.innerHTML=[...modal.querySelectorAll('section.item-group')].map(section=>section.outerHTML).join('');
+  document.body.classList.add('printing-route');
+  window.print();
+}
+window.addEventListener('afterprint',()=>{ document.body.classList.remove('printing-route'); $('#printout').replaceChildren(); });
+
+async function familyPanel() {
+  family=(await api('family/members')).members;
+  dialog('Family sharing','<p>Editors manage the household. Shoppers can check assigned items and request meals. Viewers can read the household.</p>'
+    +'<ul class="row-list">'+family.map(member=>'<li class="list-row"><span class="detail">'+html(member.email+' · '+member.role)+'</span>'
+      +(account.role==='owner'&&member.role!=='owner'?btn('Permissions','family-member','small',attr('id',member.email)):'')+'</li>').join('')+'</ul>'
+    +(account.role==='owner'?btn('Invite a household member','family-invite','primary'):''));
+}
+function inviteFamily() {
+  editor('Invite a household member',select('Permission','role',['editor','shopper','viewer'],'shopper'),'Create family invitation',async data=>{
+    await flushAccount();
+    if(pendingSave) throw new Error('Save this household before inviting collaborators.');
+    if(!account.household && account.version===0) {
+      save({priced:false}); await flushAccount();
+      if(pendingSave) throw new Error('Save this household before inviting collaborators.');
+    }
+    const result=await api('family/invite',{role:data.get('role')});
+    dialog('One-time family invitation','<p>Share this code privately. It expires in 24 hours. Use Account → Create account to redeem it.</p>'
+      +field('Invitation code','invite',result.token,'readonly')+btn('Back to family sharing','family','small'));
+  });
+}
+function familyPermissions(email) {
+  const member=family.find(row=>row.email===email);
+  editor('Family permissions','<p>'+html(email)+'</p>'+select('Permission','role',['editor','shopper','viewer','remove'],member?.role),
+    'Save permission',async data=>{ await api('family/member',{email,role:data.get('role')}); await familyPanel(); });
+}
+async function assignShopper(itemId) {
+  const members=(await api('family/members')).members;
+  const week=currentWeek();
+  editor('Assign a grocery item',select('Shopper','shopper',members.filter(row=>row.role!=='viewer').map(row=>row.email),
+    week.assignments?.[itemId],'<option value="">Unassigned</option>'),'Save assignment',data=>{
+      week.assignments??={};
+      if(data.get('shopper')) week.assignments[itemId]=data.get('shopper');
+      else delete week.assignments[itemId];
+      modal.close(); save({priced:false});
+    });
+}
+function receiveShared(info) {
+  if(!info.email||info.email!==account.email) return;
+  account={...account,...info};
+  replaceState(info.household,info.defaults);
+}
+async function sharedCheck(eventTarget) {
+  const checked=eventTarget.checked,id=eventTarget.dataset.id;
+  if(syncingChecklist) { eventTarget.checked=!checked; return; }
+  if(!account.email) { currentWeek().checked[id]=checked; save(); return; }
+  syncingChecklist=true;
+  try {
+    await flushAccount();
+    if(pendingSave) throw new Error('Save pending household changes before checking out an item.');
+    const info=await api('family/check',{week:weekKey,id,checked});
+    receiveShared(info); invalidatePrices(); render();
+  } catch(error) { eventTarget.checked=!checked; report(error.message); }
+  finally { syncingChecklist=false; }
+}
+function familyMeal() {
+  if(!account.email) return openAccount();
+  const requests=state.mealRequests.filter(row=>row.week===weekKey);
+  editor('Meal requests','<ul class="row-list">'+requests.map(row=>'<li class="list-row"><span class="detail">'+html(row.name+' · '+row.requester)
+    +'</span>'+(['owner','editor'].includes(account.role)?btn('Resolve','resolve-request','small',attr('id',row.id)):'')+'</li>').join('')+'</ul>'
+    +field('Request a meal','name','','maxlength="100" required'),'Send meal request',async data=>{
+    await flushAccount();
+    if(pendingSave) throw new Error('Save pending household changes before making a request.');
+    receiveShared(await api('family/meal',{week:weekKey,name:data.get('name')}));
+    modal.close();render();
+  });
+}
+function exportHousehold() {
+  const file=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));
+  const anchor=document.createElement('a');anchor.href=file;anchor.download='mariselas-market-household.json';anchor.click();
+  setTimeout(()=>URL.revokeObjectURL(file),3000);
+}
+function deleteHouseholdAccount() {
+  editor('Delete my account','<p>'+(account.role==='owner'?'This permanently deletes this account and the shared household’s saved data.':'This removes your account from family sharing.')+'</p>'
+    +field('Confirm with your password','password','','type="password" required maxlength="128" autocomplete="current-password"'),'Delete account',async data=>{
+      await api('family/delete-account',{password:data.get('password')});
+      modal.close();activateAccount(await api('account'));updateStatus();
+    });
+}
+async function refreshShared() {
+  if(!account.email||document.hidden||modal.open||syncingChecklist||syncing||pendingSave||refreshingAccount) return;
+  const email=account.email;
+  refreshingAccount=true;
+  try {
+    const info=await api('account?'+new URLSearchParams({ifVersion:account.version,role:account.role}));
+    if(info.unchanged||account.email!==email||syncing||pendingSave||syncingChecklist||modal.open) return;
+    if(!info.email) { activateAccount(info); return; }
+    if(info.version>account.version||info.role!==account.role) {
+      receiveShared(info); invalidatePrices(); render();
+    }
+  } catch {} finally { refreshingAccount=false; }
+}
+setInterval(refreshShared,2500);
+setInterval(()=>{
+  if(state.watchAuto && !document.hidden && accountReady && (!account.privateMode||account.email)) checkWatched(true).catch(()=>{});
+},30*60_000);
+
+async function diningStatus() {
+  try { dining.status=await api('restaurants/status'); }
+  catch(error){ dining.error=error.message; }
+  if(route()==='cook-order')render();
+}
+function diningSearch() {
+  if(!state.location)return editLocation();
+  editor('Find restaurants',select('Category','category',['Any','Fast food','Pizza','Restaurant','Takeout','Family meals'],'Any')
+    +field('Restaurant or food','query','','maxlength="100" placeholder="e.g. family pizza"')
+    +'<p class="muted micro">Search authorized providers that serve your ZIP. Menus and prices depend on fulfillment.</p>',
+    'Search nearby',async data=>{
+      const location=state.location;
+      dining.busy=true;dining.error='';dining.result=null;modal.close();render();
+      try {
+        const result=await api('restaurants/search',{zip:location.zip,radius:state.radius,category:data.get('category'),query:data.get('query')});
+        if(state.location!==location)return;
+        dining.offers=result;dining.status={...dining.status,providers:result.providers,linked:dining.status?.linked??[]};
+      }catch(error){dining.error=error.message;}finally{dining.busy=false;render();}
+    });
+}
+function diningMerchant(key) {
+  return dining.offers?.restaurants.find(row=>row.provider+':'+row.id===key);
+}
+function diningRequest(key) {
+  const merchant=diningMerchant(key);
+  if(!merchant||!state.location)return report('Search this area again to verify the restaurant.');
+  const linked=dining.status?.linked.includes(merchant.provider);
+  editor(merchant.name,'<div class="form-grid">'
+    +field('People to feed','servings',state.household.size,'type="number" min="1" max="100" required')
+    +field('Extra portions for leftovers','leftovers',0,'type="number" min="0" max="50" required')
+    +select('Fulfillment','method',merchant.methods,merchant.methods[0],
+      merchant.methods.length>1?'<option value="">Compare pickup and delivery</option>':'')
+    +field('Tip in USD','tip','0.00','inputmode="decimal"')
+    +field('Coupon code','coupon','','maxlength="60"')
+    +field('Delivery address for a complete quote','address','','maxlength="260"')+'</div>'
+    +(merchant.methods.includes('Delivery')?check('Send this address to the selected provider for this quote','consent',false):'')
+    +(linked?check('Use my linked account for eligible loyalty prices','linked',false):'')
+    +'<p class="muted micro">An address is optional. Address-dependent delivery totals stay unavailable without a verified destination.</p>',
+    'Verify meal costs',async data=>{
+      const tip=centsFromField(data.get('tip'))??0;
+      const address=tidy(data.get('address'));
+      if(address&&!data.has('consent'))throw new Error('Confirm permission to send your address.');
+      const request={provider:merchant.provider,name:merchant.name,restaurantId:merchant.id,zip:state.location.zip,radius:state.radius,
+        method:data.get('method'),servings:asNumber(data,'servings'),leftovers:asNumber(data,'leftovers'),tip,
+        destinationConsent:data.has('consent'),useLinked:data.has('linked'),address,couponCode:data.get('coupon')};
+      const location=state.location;
+      dining.busy=true; dining.error=''; modal.close(); render();
+      try {
+        const result=await api('restaurants/quote',request);
+        if(location===state.location)dining.result=result;
+      }catch(error){dining.error=error.message;}finally{dining.busy=false; render(); void diningStatus();}
+    });
+}
+function diningPlan(quote=null, meal=null) {
+  const current=meal?.restaurant;
+  const day=meal?.day ?? 0;
+  editor(meal?'Edit restaurant meal':'Plan a restaurant meal','<div class="form-grid">'
+    +field('Restaurant or meal','restaurantName',meal?.name??quote?.restaurant??'','required maxlength="100"')
+    +select('Day','day',days,days[day])+select('Meal type','slot',slots,meal?.slot??'Dinner')
+    +select('Meal source','method',['Pickup','Delivery','Dine in'],current?.method??quote?.method??'Pickup')
+    +field('People to feed','servings',meal?.servings??state.household.size,'type="number" min="1" max="100" required')
+    +field('Extra portions for leftovers','extra',current?.extra??quote?.extra??0,'type="number" min="0" max="120" required')+'</div>'
+    +textBox('Meal or pickup notes','notes',meal?.instructions??quote?.packs?.map(item=>item.qty+' × '+item.name).join('\n')??'','rows="3" maxlength="1200"')
+    +'<p class="muted micro">Planning saves the meal without ordering or adding restaurant items to your grocery list.</p>',
+    'Save restaurant meal',data=>{
+      const name=tidy(data.get('restaurantName'));
+      if(!name)throw new Error('Enter a restaurant or meal name.');
+      const values={name,day:days.indexOf(data.get('day')),slot:data.get('slot'),servings:asNumber(data,'servings'),
+        baseServings:1,ingredients:[],instructions:data.get('notes').trim(),allergens:[],dietary:[],leftover:false,review:false,
+        restaurant:{method:data.get('method'),extra:asNumber(data,'extra'),provider:quote?.provider??current?.provider??null}};
+      if(meal)Object.assign(meal,values);
+      else currentWeek().meals.push({id:id(),...values});
+      modal.close();save();report('Restaurant meal saved to the week.');
+    },meal?btn('Remove meal','meal-remove','quiet danger',attr('id',meal.id)):'');
+}
+function diningLink(provider) {
+  editor('Link provider account','<p>Continue to the provider’s sign-in page. Marisela’s Market does not receive your provider password.</p>',
+    'Continue to provider',async()=>{
+      const linked=await api('restaurants/link',{provider});
+      location.assign(linked.url);
+    });
+}
+function checkoutDining(quote) {
+  if(!quote?.verifiedCheckout||!quote.handoff)return report('Refresh the restaurant quote before checkout.');
+  if(!account.email)return openAccount();
+  editor('Review checkout with provider','<p>'+html(quote.restaurant+' · '+quote.method+' · '+quote.servings+' portions')+'</p>'
+    +'<p>Current verified checkout quote '+view.usd(quote.total)+'. The provider will confirm the final items, price and payment before purchase.</p>'
+    +'<label class="check"><input type="checkbox" name="confirm" required> Continue to the provider for purchase review</label>',
+    'Open provider checkout',async data=>{
+      await flushAccount();
+      if(pendingSave)throw new Error('Save pending household changes before leaving the app.');
+      const link=await api('restaurants/checkout',{handoff:quote.handoff,confirmed:data.has('confirm')});
+      location.assign(link.url);
+    });
+}
+function homeRecipeQuote() {
+  const recipes=library();
+  editor('Price a home recipe','<label>Recipe<select name="recipe">'+recipes.map(recipe=>'<option value="'+html(recipe.id)+'">'+html(recipe.name)+'</option>').join('')
+    +'</select></label>'+field('People to feed','servings',state.household.size,'type="number" min="1" max="100" required')
+    +check('Deduct current pantry quantities','pantry',true)+'<p class="muted micro">The checkout calculation includes whole packages, verified grocery fees and taxes when available.</p>',
+    'Review ingredient costs',async data=>{
+      const recipe=recipes.find(row=>row.id===data.get('recipe'));
+      if(!recipe)throw new Error('Choose a recipe.');
+      const servings=asNumber(data,'servings'), pantry=data.has('pantry');
+      const inventory=pantry?state.pantry.filter(row=>!row.expiration||row.expiration>=dateKey(new Date())):[];
+      const items=groceryList([{...recipe,servings}],inventory);
+      if(items.length && !state.location)throw new Error('Set your shopping ZIP before pricing recipe ingredients.');
+      dining.cook={name:recipe.name,servings,pantry,items};
+      modal.close();
+      if(items.length){
+        location.hash='#basket';
+        await price(items,{label:recipe.name+' ingredients'});
+      } else render();
+    });
+}
+function cookView() {
+  const draft=dining.cook;
+  let cook=null;
+  if(draft){
+    const live=market.prices?.search===draft.items;
+    const result=live?view.basketPlan(currentList(),{...market,checked:currentWeek().checked}).comparison?.options
+      .filter(row=>row.checkoutTotal!==null&&!row.missing.length&&row.meetsMinimum).sort((a,b)=>a.checkoutTotal-b.checkoutTotal)[0]:null;
+    cook={...draft,open:live,verified:!draft.items.length||Boolean(result),total:draft.items.length?result?.checkoutTotal:null};
+    if(!draft.items.length)cook.total=0;
+  }
+  return restaurantView.cookOrOrder({...dining,cook,zip:state.location?.zip,favorites:state.restaurantFavorites,
+    orders:state.receipts.filter(row=>row.type==='restaurant').sort((a,b)=>b.date.localeCompare(a.date)),
+    canEdit:!account.email||['owner','editor'].includes(account.role),signedIn:Boolean(account.email)});
+}
+
 const handlers = {
+  theme: websiteTheme, 'offline-save':()=>offlinePrompt(true), 'offline-open':()=>offlinePrompt(false),
+  'offline-remove':()=>confirmAction('Remove the offline copy','Remove this encrypted copy from this device?','Remove copy',removeOffline),
+  family:familyPanel,'family-invite':inviteFamily,'family-member':data=>familyPermissions(data.id),
+  'assign-shopper':data=>assignShopper(data.id),'meal-request':familyMeal,
+  'resolve-request':data=>{state.mealRequests=state.mealRequests.filter(row=>row.id!==data.id);modal.close();save({priced:false});},
+  'export-account':exportHousehold,'delete-account':deleteHouseholdAccount,
+  'dining-search':diningSearch, 'dining-quote':data=>diningRequest(data.id), 'cook-price':homeRecipeQuote,
+  'dining-link':data=>diningLink(data.id), 'dining-unlink':async data=>{await api('restaurants/unlink',{provider:data.id});await diningStatus();},
+  'restaurant-plan':()=>diningPlan(), 'restaurant-from-quote':data=>{
+    const quote=restaurantView.findDiningQuote(dining.result,data.quote);
+    if(quote)diningPlan(quote);else report('Refresh the restaurant quote before planning.');
+  },
+  'dining-checkout':data=>checkoutDining(restaurantView.findDiningQuote(dining.result,data.quote)),
+  'dining-favorite':data=>{
+    const row=diningMerchant(data.id);
+    if(!row)return;
+    const existing=state.restaurantFavorites.some(item=>item.provider+':'+item.id===data.id);
+    if(existing)state.restaurantFavorites=state.restaurantFavorites.filter(item=>item.provider+':'+item.id!==data.id);
+    else state.restaurantFavorites.push({id:row.id,provider:row.provider,name:row.name,address:row.address});
+    save({priced:false});
+  },
+  'dining-unfavorite':data=>{
+    state.restaurantFavorites=state.restaurantFavorites.filter(item=>item.provider+':'+item.id!==data.id);
+    save({priced:false});
+  },
+  'dining-record':()=>editReceipt(null,{type:'restaurant'}),
+  'refresh-recalls':loadRecalls,'recall-check':recallLabel,'refresh-savings':loadPromotions,
+  'watch-add':()=>watchEditor(),'watch-edit':data=>watchEditor(state.watch.find(row=>row.id===data.id)),
+  'watch-remove':data=>confirmAction('Remove price watch','Stop monitoring this product?','Remove watch',()=>{
+    state.watch=state.watch.filter(row=>row.id!==data.id); save({priced:false});
+  }),
+  'check-watch':()=>checkWatched(),'watch-auto':()=>{
+    state.watchAuto=!state.watchAuto;
+    save({priced:false});
+  },'clip-coupon':data=>{toggle(state.clipped,data.id);save({priced:false});},
+  'product-search':arbitrarySearch,'route-checklist':routeChecklist,'print-route':printSections,
+  'bulk-settings':bulkSettings,'pantry-use':data=>pantryUse(state.pantry.find(row=>row.id===data.id)),
+  'receipt-photo':()=>imageEntry('Scan receipt','receipt','Use a clear photo of the entire receipt. The image is processed locally and is discarded when you close this page.'),
+  'recipe-import':recipeImport,
+  'recipe-paste':()=>editor('Paste recipe text',textBox('Recipe text','raw','','rows="10" required maxlength="36000"'),
+    'Review recipe',data=>editRecipe(null,{...importRecipeText(data.get('raw')),slot:'Dinner'})),
+  'recipe-photo':()=>imageEntry('Read a recipe photo','recipe','Only import a recipe you have permission to use. The photo stays on this device.'),
+  'recipe-link':useRecipeLink,'suggest-menu':generateMenu,'price-menu-draft':priceMenuDraft,'menu-templates':menuTemplates,
+  'menu-save':()=>editor('Save reusable menu',field('Menu name','name',view.weekLabel(weekKey),'required maxlength="100"'),'Save menu',data=>{
+    const name=tidy(data.get('name'));
+    if(!name) throw new Error('Enter a menu name.');
+    state.menuTemplates.push({id:id(),name,meals:copyWeekMeals(currentWeek().meals)});modal.close();save({priced:false});
+  }),
+  'menu-apply':data=>{
+    const menu=state.menuTemplates.find(row=>row.id===data.id);
+    if(!menu)return;
+    confirmAction('Add a reusable menu','Add this menu’s meals to the current week?','Add menu',()=>{
+      currentWeek().meals.push(...copyWeekMeals(menu.meals));save();
+    });
+  },
+  'menu-delete':data=>confirmAction('Delete a reusable menu','Remove this menu from your collection?','Delete menu',()=>{
+    state.menuTemplates=state.menuTemplates.filter(row=>row.id!==data.id);save({priced:false});
+  }),
   close: () => modal.close(), account: openAccount, signin: () => credentials(), register: () => credentials(true), signout,
   sync: flushAccount, 'refresh-integrations': loadIntegrations, 'edit-budget': editBudget,
   'receipt-add': () => editReceipt(), 'receipt-edit': data => editReceipt(state.receipts.find(row => row.id === data.id)),
@@ -635,7 +1232,10 @@ const handlers = {
   next: () => weekChange(addDays(weekKey, 7)), duplicate,
   'example-menu': data => { modal.querySelector('textarea[name=menu]').value = data.menu; },
   'meal-add': data => chooseMeal(Number(data.day), data.slot),
-  'meal-edit': data => editMeal(currentWeek().meals.find(meal => meal.id === data.id)),
+  'meal-edit': data => {
+    const meal=currentWeek().meals.find(meal=>meal.id===data.id);
+    if(meal?.restaurant)diningPlan(null,meal);else if(meal)editMeal(meal);
+  },
   'meal-remove': data => confirmAction('Remove meal', 'Remove this meal from the weekly plan?', 'Remove meal', () => {
     const week = currentWeek();
     week.meals = week.meals.filter(meal => meal.id !== data.id);
@@ -672,18 +1272,28 @@ const handlers = {
     save({ priced: false });
   }),
   'share-list': () => shareList({ name: 'Marisela’s Market grocery list', items: currentList(), checked: currentWeek().checked }),
-  print: () => window.print(), discover, prices: price, instacart: handoff,
+  print: () => window.print(), discover, prices: () => price(), instacart: handoff,
   'store-favorite': data => { toggle(state.preferred, data.id); save(); },
 };
 for (const type of ['grocery', 'recurring', 'pantry']) {
   handlers[type + '-add'] = () => editStock(type);
   handlers[type + '-edit'] = data => editStock(type, data.id);
 }
+const writeActions=new Set(['location','household','optimizer','menu','duplicate','meal-add','meal-edit','meal-remove','recipe-add',
+  'recipe-edit','recipe-remove','recipe-import','recipe-paste','recipe-photo','recipe-link','favorite','stock-remove','restore-items',
+  'save-list','saved-add','saved-delete','store-favorite','edit-budget','receipt-add','receipt-edit','receipt-photo',
+  'receipt-remove','assign-shopper','resolve-request','suggest-menu','menu-save','menu-delete','menu-apply','pantry-use',
+  'watch-add','watch-edit','watch-remove','watch-auto','clip-coupon','bulk-settings','restaurant-plan','restaurant-from-quote',
+  'dining-favorite','dining-unfavorite','dining-record']);
+const mutatesHousehold=action=>writeActions.has(action)||/^(?:grocery|recurring|pantry)-(?:add|edit)$/.test(action);
 document.addEventListener('click', async event => {
   const button = event.target.closest('[data-action]');
   if (!button || button.disabled) return;
   try {
     const dataset = button.dataset;
+    if (account.email && ['viewer','shopper'].includes(account.role) && mutatesHousehold(dataset.action)) {
+      throw new Error('Your role cannot change household settings or records.');
+    }
     await handlers[dataset.action]?.(dataset, button);
     if (!modal.open && !button.isConnected) {
       const replacement = [...document.querySelectorAll('[data-action]')].find(item => item.dataset.action === dataset.action
@@ -694,6 +1304,9 @@ document.addEventListener('click', async event => {
 });
 document.addEventListener('change', event => {
   const target = event.target;
+  if (target.dataset.image) { void acceptImage(target); return; }
+  if (target.id === 'recall-query') { recallQuery=target.value; render(); $('#recall-query')?.focus(); return; }
+  if (target.id === 'bulk-line') { state.bulkSettings.line=target.value; render(); $('#bulk-line')?.focus(); return; }
   if (target.id === 'budget-date') {
     if (validDate(target.value)) { receiptDay = target.value; render(); }
     $('#budget-date')?.focus({ preventScroll: true });
@@ -702,9 +1315,8 @@ document.addEventListener('change', event => {
   if (target.id === 'recipe-filter') recipeFilter = target.value;
   else if (target.id === 'favorite-filter') favoritesOnly = target.checked;
   else if (target.dataset.check === 'grocery') {
-    currentWeek().checked[target.dataset.id] = target.checked;
-    save();
-    [...main.querySelectorAll('[data-check=grocery]')].find(input => input.dataset.id === target.dataset.id)?.focus({ preventScroll: true });
+    const itemId=target.dataset.id;
+    sharedCheck(target).then(()=>{[...main.querySelectorAll('[data-check=grocery]')].find(input=>input.dataset.id===itemId)?.focus({preventScroll:true});});
     return;
   } else if (target.dataset.check === 'offer') {
     if (target.checked) {
@@ -726,10 +1338,17 @@ document.addEventListener('change', event => {
 window.addEventListener('hashchange', () => {
   if (location.hash === '#main') return main.focus();
   render();
-  if (['integrations', 'basket'].includes(route()) && accountReady && (!account.privateMode || account.email)) loadIntegrations();
+  loadDestination();
   main.focus();
   window.scrollTo(0, 0);
 });
+function loadDestination() {
+  if (!accountReady || account.privateMode && !account.email) return;
+  if (['integrations','basket'].includes(route())) loadIntegrations();
+  if (route()==='safety') loadRecalls();
+  if (route()==='savings'&&state.location) loadPromotions();
+  if (route()==='cook-order') diningStatus();
+}
 function updateStatus() {
   if (account.privateMode && !account.email) return;
   api('status').then(status => {
@@ -744,7 +1363,7 @@ render();
 api('account').then(info => {
   activateAccount(info);
   updateStatus();
-  if (route() === 'integrations' || route() === 'basket') loadIntegrations();
+  loadDestination();
 }).catch(() => {
   let locked = true;
   try { locked = localStorage.getItem('mariselas-market.private') !== 'false'; } catch {}
@@ -758,6 +1377,10 @@ window.addEventListener('beforeinstallprompt', event => { event.preventDefault()
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/worker.js').catch(() => {});
 setInterval(() => {
   const quotes = market.prices;
+  if (route()==='cook-order' && dining.result) {
+    const fresh=restaurantView.freshDiningQuotes(dining.result).length;
+    if(dining.visibleQuotes!==fresh){dining.visibleQuotes=fresh;render();}
+  }
   if (route() !== 'basket' || !quotes?.offers.length) return;
   const now = Date.now();
   const live = quotes.offers.filter(row => now - Date.parse(row.retrievedAt) <= 15 * 60_000);

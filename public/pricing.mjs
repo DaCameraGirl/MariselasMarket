@@ -1,4 +1,6 @@
 import { convert, gtinKey } from './domain.mjs';
+import { applyCoupons } from './savings.mjs';
+import { routeEstimate } from './route-tools.mjs';
 
 const packUnits = { ea: 'each', each: 'each', count: 'each', ct: 'each', pieces: 'each', pcs: 'each', tablets: 'each',
   loads: 'each', sheets: 'each', rolls: 'each', pk: 'pack', pack: 'pack', packages: 'pack',
@@ -62,18 +64,28 @@ export function buyLine(item, offer, settings) {
   const promo = promotionFor(offer.promotion, offer.priceCents, now, hasMembership || joins);
   const choices = new Set([needed]);
   if (bulk && promo) choices.add(Math.ceil(needed / promo.qty) * promo.qty);
+  if (bulk && Array.isArray(offer.coupons)) for (const coupon of offer.coupons) {
+    if (posInt(coupon.minPacks) && coupon.minPacks > needed) choices.add(coupon.minPacks);
+  }
   let best;
   for (const packs of choices) {
     if (packs > max) continue;
-    const groups = promo ? Math.min(Math.floor(packs / promo.qty), promo.limit) : 0;
-    const total = groups ? groups * promo.cents + (packs - groups * promo.qty) * offer.priceCents : packs * offer.priceCents;
-    if (!Number.isSafeInteger(total)) continue;
-    const comparable = packs * coverage;
-    const candidate = { offer, packs, total, quantity: comparable, unit: item.unit,
-      unitCents: total / comparable, excess: Math.max(0, comparable - item.qty), promotion: groups ? promo.label : null,
-      membershipCents: joins ? offer.membershipFeeCents : 0, joinRetailer: joins ? offer.retailerId : null };
-    if (!best || candidate.total < best.total
-      || bulk && candidate.total === best.total && candidate.promotion && candidate.packs > best.packs) best = candidate;
+    const count = promo ? Math.min(Math.floor(packs / promo.qty), promo.limit) : 0;
+    for (const groups of new Set([count, 0])) {
+      const price = groups ? groups * promo.cents + (packs - groups * promo.qty) * offer.priceCents : packs * offer.priceCents;
+      if (!Number.isSafeInteger(price)) continue;
+      const coupons = applyCoupons(offer, price, packs, groups > 0, { now, membership: hasMembership || joins,
+        clipped: settings.clipped ?? [], blocked: settings.blockedCoupons });
+      const total = price - coupons.discount;
+      const comparable = packs * coverage;
+      const candidate = { offer, packs, total, quantity: comparable, unit: item.unit, coupons: coupons.ids,
+        unitCents: total / comparable, excess: Math.max(0, comparable - item.qty), promotion: groups ? promo.label : null,
+        tax: isCents(offer.taxPerPackCents) ? offer.taxPerPackCents * packs : null,
+        deposit: isCents(offer.depositPerPackCents) ? offer.depositPerPackCents * packs : null,
+        membershipCents: joins ? offer.membershipFeeCents : 0, joinRetailer: joins ? offer.retailerId : null };
+      if (!best || candidate.total < best.total
+        || bulk && candidate.total === best.total && candidate.promotion && candidate.packs > best.packs) best = candidate;
+    }
   }
   return best ?? null;
 }
@@ -88,26 +100,35 @@ function tripCosts(used, settings) {
   }
   for (const offer of shops) {
     const method = offer.method ?? 'Pickup';
-    const fee = offer.fulfillmentFeeCents ?? (method === 'Delivery' ? settings.deliveryFeeCents : settings.pickupFeeCents);
+    const fallback = { Shelf: 0, Pickup: settings.pickupFeeCents, Delivery: settings.deliveryFeeCents };
+    const fee = offer.fulfillmentFeeCents ?? fallback[method];
     if (isCents(fee)) fulfillment += fee;
     else unknown.push(method + ' fee at ' + (offer.store?.name ?? offer.storeKey));
-    if (method === 'Pickup' && settings.mileCents > 0) {
-      const distance = offer.store?.distance;
+    if (['Pickup','Shelf'].includes(method) && settings.mileCents > 0) {
+      const distance = offer.store?.roadMiles ?? offer.store?.distance;
       if (typeof distance === 'number' && Number.isFinite(distance) && distance >= 0) travel += Math.round(distance * 2 * settings.mileCents);
       else unknown.push('Travel distance for ' + (offer.store?.name ?? offer.storeKey));
     }
   }
   const stops = shops.length;
   travel += Math.max(0, stops - 1) * settings.stopCostCents;
-  return { stops, fulfillment, travel, membership: [...memberships.values()].reduce((sum, cost) => sum + cost, 0), unknown };
+  return { stops, fulfillment, travel, route: routeEstimate(shops, settings),
+    membership: [...memberships.values()].reduce((sum, cost) => sum + cost, 0), unknown };
 }
 
 export function compareBaskets(items, offers, options = {}) {
   const settings = { maxStops: 3, stopCostCents: 0, mileCents: 0, bulk: true, memberships: [], joinMemberships: false,
+    clipped: [], minimumSavings: 0, averageMph: 25, stopMinutes: 0,
     allowMembership: false, pickupFeeCents: null, deliveryFeeCents: null, now: Date.now(), ...options };
   const lines = new Map(items.map(item => [item.id, item]));
   const shares = new Map();
+  const couponLines = new Map();
+  settings.blockedCoupons = new Set();
   for (const offer of offers) {
+    if (lines.has(offer.lineId)) for (const coupon of offer.coupons ?? []) {
+      if (couponLines.has(coupon.id) && couponLines.get(coupon.id)!==offer.lineId) settings.blockedCoupons.add(coupon.id);
+      else couponLines.set(coupon.id,offer.lineId);
+    }
     const sku = offer.offerId ?? offer.productId;
     if (!sku || !lines.has(offer.lineId)) continue;
     const key = JSON.stringify([offer.storeKey, sku]);
@@ -130,7 +151,7 @@ export function compareBaskets(items, offers, options = {}) {
     buckets.set(location, bucket);
     if (!cheap.has(item.id) || cheap.get(item.id).total > row.total) cheap.set(item.id, row);
   }
-  const maxLocations = 20;
+  const maxLocations = settings.maxStops > 3 ? 12 : 20;
   const shops = [...buckets.values()].sort((a, b) => b.size - a.size).slice(0, maxLocations);
   const best = new Map();
   function choose(subset, start) {
@@ -157,7 +178,10 @@ export function compareBaskets(items, offers, options = {}) {
         costs.membership = [...membership.values()].reduce((sum, fee) => sum + fee, 0);
         const subtotal = rows.reduce((sum, row) => sum + row.total, 0);
         const estimate = subtotal + costs.travel + costs.membership + costs.fulfillment;
+        const charges = rows.every(row => row.tax !== null && row.deposit !== null)
+          ? rows.reduce((sum,row) => sum + row.tax + row.deposit, 0) : null;
         const result = { ...costs, lines: rows, subtotal, estimate, total: costs.unknown.length ? null : estimate,
+          checkoutTotal: costs.unknown.length || charges === null ? null : estimate + charges, charges,
           missing: items.filter(item => !assigned.has(item.id)).map(item => item.name) };
         const group = costs.stops + ':' + Boolean(costs.unknown.length);
         const previous = best.get(group);
@@ -170,7 +194,14 @@ export function compareBaskets(items, offers, options = {}) {
     || Number(a.total === null) - Number(b.total === null) || a.estimate - b.estimate || a.stops - b.stops;
   choose([], 0);
   const all = [...best.values()].sort(compare);
+  for (const option of all) {
+    const base = all.filter(row => row.stops < option.stops && row.total !== null && row.missing.length <= option.missing.length)
+      .sort((a,b) => a.total - b.total)[0];
+    option.netSavings = base && option.total !== null ? base.total - option.total : null;
+    option.meetsMinimum = option.stops === 1 || option.netSavings !== null
+      && option.netSavings > 0 && option.netSavings >= (option.stops - base.stops) * settings.minimumSavings;
+  }
   return { single: all.find(row => row.stops === 1) ?? null,
-    multi: all.find(row => row.stops > 1) ?? null, cheapestItems: [...cheap.values()], options: all,
-    comparisonLimit: buckets.size > maxLocations ? maxLocations : null };
+    multi: all.find(row => row.stops > 1 && row.meetsMinimum) ?? null, cheapestItems: [...cheap.values()], options: all,
+    comparisonLimit: buckets.size > maxLocations ? maxLocations : null, sharedCoupons:settings.blockedCoupons.size };
 }

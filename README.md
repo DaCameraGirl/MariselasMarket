@@ -9,8 +9,10 @@ Marisela’s Market turns a seven-day meal plan into an editable, pantry-adjuste
 Run with Node.js 24 or newer.
 
 ```powershell
+npm ci
 npm start
 npm test
+npm run test:browser
 ```
 
 Open [Marisela’s Market](http://127.0.0.1:3000). The default local mode allows browser-only guest use. Create a household invitation with `npm run invite`, then redeem it on the Account screen. Existing guest households can be imported into a new, empty account. Invited accounts persist planner, pantry, lists, budgets and receipts in SQLite. Set `MARKET_EDITION=standard` for a generic new household starting at four people. An existing profile retains its configured size.
@@ -26,13 +28,17 @@ Open [Marisela’s Market](http://127.0.0.1:3000). The default local mode allows
 
 Quotes require a retailer, exact store, fulfillment method, package size, availability, approved HTTPS source URL, retrieval date, and the applicable service ZIP. Prices stay unavailable when these details or authorized access are missing. Exact barcode matches can be preselected after check-digit validation. Review other candidates before using them.
 
-BasketScout compares individual merchandise prices and single- and multi-store plans over up to three orders or stops. It uses whole packages, compatible unit sizes, dated and bounded BOGO and quantity promotions, active memberships or an explicitly allowed verified membership fee, and known pickup/delivery fees. Travel uses separate round trips and the household’s cost per mile and extra-stop allowance. Incomplete baskets identify missing lines. Fees that are unknown keep the total unavailable. Checkout taxes and tips are excluded. Store-based comparison considers at most twenty store/method combinations with the broadest coverage, and the app discloses when that limit applies. Favorites are prioritized when retrieving store quotes.
+BasketScout compares individual merchandise prices and single- and multi-store plans over up to five orders or stops. It uses whole packages, compatible unit sizes, dated and bounded BOGO and quantity promotions, active memberships or an explicitly allowed verified membership fee, and known pickup/delivery fees. Travel uses separate round trips and the household’s cost per mile and extra-stop allowance. Incomplete baskets identify missing lines. Fees that are unknown keep the total unavailable. Checkout taxes and tips are excluded. Store-based comparison considers up to twenty store/method combinations with the broadest coverage for searches of up to three stops, or twelve combinations for four or five stops, and discloses the applicable limit. Favorites are prioritized when retrieving store quotes.
 
-The [retailer integration guide](docs/retailers.md) covers operator configuration, the adapter contract, and Walmart Agent Gateway’s and OPD’s separate access programs. The dashboard tracks 23 retailers and programs. Walmart OPD has a native adapter. Retailers without a provider-confirmed API contract are registered and disabled by default. Instacart is optional shopping handoff only, with its own approval gate. The application has no paid service dependencies.
+The [retailer integration guide](docs/retailers.md) covers operator configuration, the adapter contract, and Walmart Agent Gateway’s and OPD’s separate access programs. The dashboard tracks 24 retailers and programs, including the Flipp content partnership entry. Walmart OPD has a native adapter. Retailers without a provider-confirmed API contract are registered and disabled by default. Instacart is optional shopping handoff only, with its own approval gate. The application has no paid service dependencies.
+
+## Cook or Order and household expansion
+
+Cook or Order compares verified recipe ingredient checkout against authorized restaurant pickup and delivery quotes. Restaurant meals and leftovers can share a week with cooked meals. Restaurant receipts roll up into household spending. See [restaurant configuration and checkout](docs/cook-or-order.md) and the [feature and verification ledger](docs/expansion.md).
 
 ## Private review and PWA
 
-See the [private review package](docs/private-review.md) for HTTPS, invite-only review, the persistent volume and the container. The app is installable on supporting browsers. Its service worker caches the app shell, fonts and imagery. Account endpoints, retrieved prices and private household data are outside the offline cache. Signed-in changes require the server to persist; if sync fails, the app displays an unsaved state and provides a retry. Concurrent updates use an optimistic revision to prevent silent overwrites.
+See the [private review package](docs/private-review.md) for HTTPS, invite-only review, the persistent volume and the container. The app is installable on supporting browsers. Its service worker caches the app shell, fonts and imagery. Account endpoints and retrieved prices are outside the offline cache. Account holders can save an optional encrypted offline copy of the current menu and shopping list. Signed-in changes require the server to persist; if sync fails, the app displays an unsaved state and provides a retry. Concurrent updates use an optimistic revision to prevent silent overwrites.
 
 ## Assets
 

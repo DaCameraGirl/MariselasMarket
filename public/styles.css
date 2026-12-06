@@ -89,3 +89,29 @@ summary{cursor:pointer;font-weight:700;padding:4px 0}.price .micro{white-space:n
 @media(max-width:1200px){.top-inner{flex-wrap:wrap;gap:0 18px;padding-top:11px}.top-inner nav{order:3;width:100%;justify-content:space-between}}
 @media(max-width:540px){.top-tools{gap:4px}.top-tools .btn{padding-inline:7px;font-size:.75rem}.budget-grid{grid-template-columns:1fr}.top-inner nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;margin-top:6px}.top-inner nav a{text-align:center;font-size:.76rem;white-space:normal}}
 @media(max-width:350px){.top-inner nav{grid-template-columns:repeat(3,minmax(0,1fr))}.brand{font-size:1.05rem}.top-tools .btn{font-size:.7rem}}
+:root[data-theme=dark]{color-scheme:dark;--cream:#14241e;--paper:#1c3028;--pine:#96d2ae;--dark:#f5f3e5;--muted:#bed0c1;--line:#415a4d;--rose:#f1b59b;--peach:#553f37;--sage:#29473a}
+:root[data-theme=dark] .hero,:root[data-theme=dark] .logo{background:#153e32}
+:root[data-theme=dark] .btn.primary{color:#152a20}
+:root[data-theme=dark] .hero .btn.primary{color:#163e32}
+:root[data-theme=dark] .meal-button{background:#28473a}
+:root[data-theme=dark] .meal-button.warn{background:#553f37}
+:root[data-theme=dark] .tile:hover{background:#253f33}
+:root[data-theme=dark] .notice{background:#2e5c47}
+:root[data-theme=dark] .pill.warn,:root[data-theme=dark] .message{color:#ffd4bf}
+@media(prefers-color-scheme:dark){
+  :root[data-theme=system]{color-scheme:dark;--cream:#14241e;--paper:#1c3028;--pine:#96d2ae;--dark:#f5f3e5;--muted:#bed0c1;--line:#415a4d;--rose:#f1b59b;--peach:#553f37;--sage:#29473a}
+  :root[data-theme=system] .hero,:root[data-theme=system] .logo{background:#153e32}
+  :root[data-theme=system] .btn.primary{color:#152a20}
+  :root[data-theme=system] .hero .btn.primary{color:#163e32}
+  :root[data-theme=system] .meal-button{background:#28473a}
+  :root[data-theme=system] .meal-button.warn{background:#553f37}
+  :root[data-theme=system] .tile:hover{background:#253f33}
+  :root[data-theme=system] .notice{background:#2e5c47}
+  :root[data-theme=system] .pill.warn,:root[data-theme=system] .message{color:#ffd4bf}
+}
+.photo-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-block:14px}
+.photo-actions input[type=file]{width:100%;min-width:0;overflow:hidden}
+#main p.info+.page-head{margin-top:15px}
+#printout{display:none}
+@media(max-width:540px){.photo-actions{grid-template-columns:1fr}}
+@media print{body.printing-route #main,body.printing-route dialog{display:none!important}body.printing-route #printout{display:block!important}#printout .panel{margin-block:12px}}

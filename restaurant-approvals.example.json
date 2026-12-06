@@ -1,0 +1,7 @@
+{
+  "uber": { "confirmed": false, "reference": "", "scopes": [], "endpoint": "", "credentialEnv": "UBER_DINING_PARTNER_TOKEN", "hosts": [] },
+  "olo": { "confirmed": false, "reference": "", "scopes": [], "endpoint": "", "credentialEnv": "OLO_DINING_PARTNER_TOKEN", "hosts": [] },
+  "doordash": { "confirmed": false, "reference": "", "scopes": [], "endpoint": "", "credentialEnv": "DOORDASH_DINING_PARTNER_TOKEN", "hosts": [] },
+  "grubhub": { "confirmed": false, "reference": "", "scopes": [], "endpoint": "", "credentialEnv": "GRUBHUB_DINING_PARTNER_TOKEN", "hosts": [] },
+  "direct": { "confirmed": false, "reference": "", "scopes": [], "endpoint": "", "credentialEnv": "DIRECT_DINING_PARTNER_TOKEN", "hosts": [] }
+}

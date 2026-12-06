@@ -5,3 +5,4 @@ data/walmart-catalog.sqlite*
 *.log
 data/market.sqlite*
 retailer-approvals.json
+restaurant-approvals.json

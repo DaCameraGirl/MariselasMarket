@@ -45,6 +45,7 @@ export function home(weekKey, week, list) {
     + tile('☷', 'Grocery list', list.length ? list.length + ' items on your list' : 'Turn your meals into an aisle-by-aisle list.', 'grocery')
     + tile('◇', 'Pantry', 'Use what you already have at home.', 'pantry')
     + tile('⌕', 'BasketScout', 'Find verified prices from connected local retailers.', 'basket')
+    + tile('◇', 'Cook or Order', 'Compare recipe costs with nearby pickup and delivery.', 'cook-order')
     + '</div></section><aside class="panel"><span class="eyebrow">' + html(weekLabel(weekKey)) + '</span><h2>' + html(state.household.name || 'Family table') + '</h2>'
     + '<div class="counts"><span class="pill">' + state.household.size + ' people</span><span class="pill">' + week.meals.length + ' planned meals</span></div>'
     + (upcoming.length ? '<ul class="week-peek">' + upcoming.join('') + '</ul>' : '<p class="muted micro">Your planned dinners will appear here.</p>')
@@ -53,10 +54,12 @@ export function home(weekKey, week, list) {
     + '</div></div></aside></div>';
 }
 
-export function planner(weekKey, week) {
+export function planner(weekKey, week, account = {}) {
   const review = pendingMeals(week);
   return heading('Meal planner', 'Plan breakfast, lunch, school lunches, dinner and snacks.',
-    btn('Enter your menu', 'menu', 'primary') + btn('Household settings', 'household'))
+    btn('Enter your menu', 'menu', 'primary') + btn('Suggest my week','suggest-menu') + btn('Reusable menus','menu-templates')
+      + (account.email ? btn('Meal requests','meal-request') : '') + btn('Household settings', 'household')
+      + link('Cook or Order','cook-order'))
     + '<section class="panel"><div class="strip"><div><span class="eyebrow">Week of</span><h2>' + html(weekLabel(weekKey)) + '</h2></div>'
     + '<div class="actions">' + btn('Previous', 'previous', 'small') + btn('This week', 'current', 'small')
     + btn('Next', 'next', 'small') + btn('Duplicate week', 'duplicate', 'small') + '</div></div>'
@@ -70,7 +73,7 @@ export function planner(weekKey, week) {
         + week.meals.filter(meal => meal.day === index && meal.slot === slot).map(meal =>
           '<button type="button" class="meal-button ' + (meal.review || conflicts(meal).length ? 'warn' : '')
           + '" data-action="meal-edit" ' + attr('id', meal.id) + '>' + html(meal.name)
-          + (meal.leftover ? '<br><small>Leftovers</small>' : meal.review ? '<br><small>Review ingredients</small>'
+          + (meal.restaurant ? '<br><small>Restaurant · '+html(meal.restaurant.method)+'</small>' : meal.leftover ? '<br><small>Leftovers</small>' : meal.review ? '<br><small>Review ingredients</small>'
             : conflicts(meal).length ? '<br><small>Review preferences</small>' : '') + '</button>').join('') + '</div>').join('')
       + '</section>';
     }).join('') + '</div></section>';
@@ -79,7 +82,7 @@ export function planner(weekKey, week) {
 export function recipePage(filter, favoritesOnly) {
   const all = library().filter(recipe => (!favoritesOnly || state.favorites.includes(recipe.id)) && (!filter || recipe.slot === filter));
   return heading('Recipes', 'Browse meal templates or add a family favorite.',
-    btn('Create recipe', 'recipe-add', 'primary'))
+    btn('Create recipe', 'recipe-add', 'primary') + btn('Import recipe','recipe-import'))
     + '<div class="actions no-print section-head"><label>Meal type<select id="recipe-filter" aria-label="Meal type"><option value="">All meals</option>'
     + options(slots, filter) + '</select></label><label class="check"><input type="checkbox" id="favorite-filter"'
     + (favoritesOnly ? ' checked' : '') + '> Favorites only</label></div>'
@@ -87,7 +90,7 @@ export function recipePage(filter, favoritesOnly) {
       const favorite = state.favorites.includes(recipe.id);
       const risks = conflicts(recipe);
       return '<article class="recipe-card"><span class="eyebrow">' + html(recipe.slot) + '</span><h3>' + html(recipe.name) + '</h3>'
-        + '<p class="micro muted">' + (recipe.minutes ? recipe.minutes + ' min · ' : '') + 'Scales to ' + state.household.size + ' servings</p>'
+        + '<p class="micro muted">' + (recipe.minutes ? recipe.minutes + ' min · ' : '') + html(recipe.complexity ?? 'Simple') + ' · Scales to ' + state.household.size + ' servings</p>'
         + (risks.length ? '<p class="pill warn">Review ' + html(risks.join(', ')) + '</p>' : '')
         + '<div class="actions">' + btn('View recipe', 'recipe-view', 'small soft', attr('id', recipe.id))
         + btn(favorite ? '♥ Saved' : '♡ Favorite', 'favorite', 'small quiet', attr('id', recipe.id) + ' aria-pressed="' + favorite + '"')
@@ -95,7 +98,7 @@ export function recipePage(filter, favoritesOnly) {
     }).join('') + '</div>' + (!all.length ? '<p class="info">No recipes match these filters.</p>' : '');
 }
 
-export function grocery(weekKey, week, list) {
+export function grocery(weekKey, week, list, account = {}) {
   const checked = list.filter(item => week.checked[item.id]).length;
   return heading('Grocery list', weekLabel(weekKey) + ' · ' + checked + ' of ' + list.length + ' checked',
     btn('Add grocery item', 'grocery-add', 'primary') + link('Compare prices', 'basket'))
@@ -109,8 +112,11 @@ export function grocery(weekKey, week, list) {
       return items.length ? '<section class="item-group"><h3>' + html(category) + '</h3><ul class="row-list">'
         + items.map(item => '<li class="list-row ' + (week.checked[item.id] ? 'done' : '') + '"><input type="checkbox" data-check="grocery" '
           + attr('id', item.id) + ' aria-label="' + html('Mark ' + item.name + ' purchased') + '"' + (week.checked[item.id] ? ' checked' : '')
+          + (account.role==='viewer' || account.role==='shopper' && week.assignments?.[item.id] && week.assignments[item.id]!==account.email ? ' disabled' : '')
           + '><div class="detail"><strong>' + html(item.name) + '</strong><div class="muted micro">' + itemDescription(item)
-          + (item.pantryUsed > 0 ? ' · ' + html(item.pantryUsed) + ' ' + html(item.unit) + ' from pantry' : '') + '</div></div>'
+          + (item.pantryUsed > 0 ? ' · ' + html(item.pantryUsed) + ' ' + html(item.unit) + ' from pantry' : '')
+          + (week.assignments?.[item.id] ? ' · Assigned to ' + html(week.assignments[item.id]) : '') + '</div></div>'
+          + (['owner','editor'].includes(account.role) ? btn('Assign','assign-shopper','small quiet',attr('id',item.id)) : '')
           + btn('Edit', 'grocery-edit', 'small quiet', attr('id', item.id) + ' aria-label="' + html('Edit ' + item.name) + '"') + '</li>').join('')
         + '</ul></section>' : '';
     }).join('')) + '</section><section class="panel results no-print"><div class="section-head"><h2>Recurring purchases</h2>'
@@ -127,33 +133,38 @@ function itemRows(items, action, fallback) {
       attr('id', item.id) + ' aria-label="' + html('Edit ' + item.name) + '"') + '</li>').join('') + '</ul>'
     : '<p class="muted">' + html(fallback) + '</p>';
 }
-export function pantry() {
-  return heading('Pantry', 'Keep an inventory of what you have. Matching quantities come off your weekly grocery list.',
-    btn('Add pantry item', 'pantry-add', 'primary')) + '<section class="panel"><h2>On hand</h2>'
-    + itemRows(state.pantry, 'pantry-edit', 'Your pantry is empty. Add groceries you already have at home.') + '</section>';
+export function pantry(content) {
+  return heading('Pantry', 'Organize ingredients, record use, and flag stock or date changes.',
+    btn('Add pantry item', 'pantry-add', 'primary')) + content;
 }
 
 export const offerKey = offer => JSON.stringify([offer.storeKey, offer.offerId ?? offer.productId, offer.lineId, offer.method]);
-export function basket(list, market) {
-  const remaining = list.filter(item => !market.checked[item.id]);
+export function basketPlan(list, market) {
+  const remaining = market.prices?.search ?? list.filter(item => !market.checked[item.id]);
   const data = market.prices;
   const expiry = data && Date.now() - data.time > 15 * 60_000;
   const comparison = data && !expiry ? compareBaskets(remaining,
     data.offers.filter(offer => market.approved.has(offerKey(offer))), {
       maxStops: state.maxStops, stopCostCents: state.stopCost, mileCents: state.mileCents,
       pickupFeeCents: state.pickupFeeCents, deliveryFeeCents: state.deliveryFeeCents,
-      memberships: state.memberships, joinMemberships: state.joinMemberships, bulk: state.bulk,
+      memberships: state.memberships, joinMemberships: state.joinMemberships, bulk: state.bulk, clipped: state.clipped,
+      minimumSavings: state.minimumSavings, averageMph: state.averageMph, stopMinutes: state.stopMinutes,
     }) : null;
+  return { remaining, data, expiry, comparison };
+}
+export function basket(list, market) {
+  const { remaining, data, expiry, comparison } = basketPlan(list, market);
   const status = market.discovery?.status ?? market.status;
   return heading('BasketScout', 'Compare verified local grocery offers and see what your basket would cost.',
-    btn('Add single item', 'grocery-add') + link('Review grocery list', 'grocery'))
+    btn('Search a product', 'product-search','primary') + btn('Add single item', 'grocery-add') + link('Review grocery list', 'grocery'))
     + '<div class="overview"><div class="stack"><section class="panel"><div class="section-head"><div><h2>Price your basket</h2><p class="muted">'
-    + remaining.length + ' unchecked grocery items</p></div>' + btn(market.pricing ? 'Checking retailers…' : 'Find live prices', 'prices', 'primary',
-      market.pricing || !remaining.length ? 'disabled' : '') + '</div>'
+    + (data?.search ? html(data.context?.label ?? ('Product search · ' + remaining[0].name)) : remaining.length + ' unchecked grocery items') + '</p></div>' + btn(market.pricing ? 'Checking retailers…' : 'Find live prices', 'prices', 'primary',
+      market.pricing || !list.some(item=>!market.checked[item.id]) ? 'disabled' : '') + '</div>'
     + (!state.location ? '<p class="info">Set your ZIP code to check which stores serve your area.</p>' : '')
     + (data && expiry ? '<p class="info warn">These quotes have expired. Refresh live prices to compare baskets.</p>' : '')
     + (data && !expiry ? '<p class="info">' + html(data.summary) + (data.offers.length
-      ? '. Review product matches before comparing baskets.' : '') + '</p>' : '')
+      ? '. Review product matches before comparing baskets.' : '') + '</p>'
+        + (!data.verifiedCrossRetailer ? '<p class="muted micro">Cross-retailer live comparison is unverified. It requires current authorized quotes from at least two independent retailers.</p>' : '') : '')
     + (remaining.length && data && !expiry ? remaining.map(item => {
       const now = Date.now();
       const offers = data.offers.filter(offer => offer.lineId === item.id && now - Date.parse(offer.retrievedAt) <= 15 * 60_000);
@@ -165,7 +176,9 @@ export function basket(list, market) {
             offer.retailer, offer.store.name, offer.store.address, offer.method, 'ZIP ' + offer.zip].filter(Boolean).join(' · ')) + '</div>'
           + '<div class="micro muted">Product ' + html(offer.productId) + (offer.upc ? ' · UPC ' + html(offer.upc) : '')
           + (offer.gtin ? ' · GTIN ' + html(offer.gtin) : '') + ' · Checked ' + html(new Date(offer.retrievedAt).toLocaleString())
-          + (offer.membershipRequired ? ' · Membership required' : '') + ' · In stock</div>'
+          + (offer.membershipRequired ? ' · Membership price' : '') + ' · In stock</div>'
+          + (offer.previousObservation ? '<div class="micro muted">Previous permitted observation '
+            + usd(offer.previousObservation.cents) + ' · ' + html(new Date(offer.previousObservation.captured).toLocaleString()) + '</div>' : '')
           + (promotionFor(offer.promotion, offer.priceCents, now, state.memberships.includes(offer.retailerId))?.label
             ? '<div class="micro muted">' + html(promotionFor(offer.promotion, offer.priceCents, now, state.memberships.includes(offer.retailerId)).label) + '</div>' : '')
           + '</div><div class="price">'
@@ -173,11 +186,11 @@ export function basket(list, market) {
           + '</div></li>').join('') + '</ul>' : '<p class="muted micro">' + html(data.coverage[item.id] ?? 'Price unavailable') + '</p>')
         + '</section>';
     }).join('') : '') + '</section>'
-    + (comparison?.options.length ? comparisonPanel(comparison) : '')
+    + (comparison?.options.length ? comparisonPanel(comparison, data?.context?.budget ?? market.targetBudget) : '')
     + '</div><aside class="stack"><section class="panel"><h2>Shopping area</h2><p class="muted">' + html(placeLabel())
     + ' · ' + state.radius + ' miles</p><div class="actions results">' + btn('Change location', 'location', 'small')
     + btn(market.discovering ? 'Finding stores…' : 'Find nearby stores', 'discover', 'small soft', market.discovering ? 'disabled' : '')
-    + btn('Trip settings', 'optimizer', 'small quiet') + '</div>'
+    + btn('Trip settings', 'optimizer', 'small quiet') + link('Warehouse comparison','warehouse','small') + '</div>'
     + (market.discovery ? localStores(market.discovery) : '') + '</section><section class="panel"><h2>Retailer connections</h2><ul class="row-list">'
     + Object.entries(status).map(([name, value]) => '<li class="list-row"><span class="detail"><strong>' + html(name)
       + '</strong><span class="muted micro"> · ' + html(value) + '</span></span></li>').join('')
@@ -206,19 +219,30 @@ function basketLines(lines) {
   return '<ul class="row-list">' + lines.map(line => '<li class="list-row"><div class="detail"><strong>' + html(line.offer.name)
     + '</strong><div class="micro muted">' + html(line.offer.store.name) + ' · ' + html(line.offer.method)
     + ' · ' + line.packs + ' package(s) · ' + usd(line.unitCents) + '/' + html(line.unit)
-    + (line.promotion ? ' · ' + html(line.promotion) : '') + (line.excess > 0 ? ' · ' + round(line.excess) + ' ' + html(line.unit) + ' extra' : '')
+    + (line.promotion ? ' · ' + html(line.promotion) : '') + (line.coupons?.length ? ' · ' + line.coupons.length + ' eligible coupon(s)' : '') + (line.excess > 0 ? ' · ' + round(line.excess) + ' ' + html(line.unit) + ' extra' : '')
     + '</div></div><strong>' + usd(line.total) + '</strong></li>').join('') + '</ul>';
 }
-function comparisonPanel(comparison) {
+function comparisonPanel(comparison, budget) {
+  const complete = comparison.options.filter(option=>!option.missing.length && option.checkoutTotal!==null && option.meetsMinimum).sort((a,b)=>a.checkoutTotal-b.checkoutTotal)[0];
   return '<section class="panel"><div class="section-head"><h2>Basket options</h2>'
-    + btn('Trip settings', 'optimizer', 'small') + '</div><p class="muted micro">Compared within returned offers. Taxes and tips are excluded. Travel and manually entered fees are estimates.</p>'
+    + btn('Trip settings', 'optimizer', 'small') + '</div><p class="muted micro">Compared within verified returned offers. Checkout totals require known taxes, deposits and fees. Tips are excluded. Travel estimates are separate round trips.</p>'
+    + (budget != null ? '<p class="info">' + (complete ? 'Complete estimated trip cost '+usd(complete.checkoutTotal) + (complete.checkoutTotal<=budget?' is within ':' exceeds ') + usd(budget)
+      : 'Affordability is unverified for the requested '+usd(budget)+' budget.') + '</p>' : '')
+    + (comparison.sharedCoupons ? '<p class="micro muted">Shared coupon limits across multiple grocery lines require retailer checkout confirmation.</p>' : '')
     + (comparison.comparisonLimit ? '<p class="info warn">Basket comparison is limited to the ' + comparison.comparisonLimit
       + ' store and fulfillment combinations covering the most grocery lines. Individual item prices include all returned matches.</p>' : '')
     + comparison.options.map(option => '<section class="item-group"><div class="strip"><h3>'
       + (option.stops === 1 ? 'Single-retailer basket' : 'Multi-store basket · ' + option.stops + ' stops')
-      + '</h3><strong class="price">' + (option.total === null ? 'Total unavailable' : usd(option.total)) + '</strong></div>'
+      + '</h3><strong class="price">' + (option.checkoutTotal === null ? 'Checkout unavailable' : usd(option.checkoutTotal)) + '</strong></div>'
+      + (option.stops>1 ? '<p class="micro muted">' + (option.meetsMinimum ? 'Meets your minimum net savings.'
+        : 'Does not meet your minimum net savings or lacks a comparable total.') + '</p>' : '')
       + '<p class="micro muted">Merchandise ' + usd(option.subtotal) + ' · Known fulfillment ' + usd(option.fulfillment)
-      + ' · Travel ' + usd(option.travel) + ' · Membership ' + usd(option.membership) + '</p>'
+      + ' · Travel ' + usd(option.travel) + ' · Membership ' + usd(option.membership)
+      + (option.charges !== null ? ' · Taxes and deposits '+usd(option.charges) : '') + '</p>'
+      + (option.route.miles===null?'':'<p class="micro muted">'+(option.route.approximate?'Approximate':'Estimated')+' trip · '
+        + round(option.route.miles,1)+' mi · '+option.route.minutes+' min</p>')
+      + (option.netSavings===null?'':'<p class="micro muted">Net difference before unknown taxes and tips: '+usd(option.netSavings)+'</p>')
+      + '<div class="actions">' + btn('Store checklists','route-checklist','small',attr('id',String(option.stops)+':'+String(option.total===null))) + '</div>'
       + basketLines(option.lines) + (option.missing.length ? '<p class="info warn">Partial basket. Missing ' + html(option.missing.join(', ')) + '.</p>' : '')
       + (option.unknown.length ? '<p class="muted micro">Unavailable: ' + html(option.unknown.join(', ')) + '</p>' : '') + '</section>').join('')
     + '<details class="item-group"><summary>Cheapest individual items</summary><p class="muted micro">Merchandise only. Each item is ranked independently before trip and membership costs.</p>'
@@ -241,9 +265,9 @@ export function integrations(retailers, error) {
 export function budget(receipts, totals, day) {
   const sorted = receipts.slice().sort((a, b) => b.date.localeCompare(a.date));
   return heading('Budget & receipts', 'Track what your household actually spent on groceries and essentials.',
-    btn('Enter receipt', 'receipt-add', 'primary'))
+    btn('Enter receipt', 'receipt-add', 'primary') + btn('Scan receipt','receipt-photo'))
     + '<div class="actions section-head"><label>Budget date<input id="budget-date" type="date" value="' + html(day) + '"></label></div>'
-    + '<div class="budget-grid">' + [['week', 'Weekly budget'], ['month', 'Monthly budget']].map(([key, label]) => {
+    + '<div class="budget-grid">' + [['week', 'Weekly budget'], ['month', 'Monthly budget'], ['year','Annual budget']].map(([key, label]) => {
       const period = totals[key];
       return '<section class="panel"><div class="strip"><h2>' + label + '</h2>' + btn('Edit', 'edit-budget', 'small', attr('period', key)
         + ' aria-label="' + html('Edit ' + label.toLowerCase()) + '"') + '</div><p class="muted micro">Starts '
@@ -251,12 +275,32 @@ export function budget(receipts, totals, day) {
         + (period.limit === null ? 'Unset' : usd(period.limit)) + '</dd><dt>Spent</dt><dd>' + usd(period.spent)
         + '</dd><dt>' + (period.remaining < 0 ? 'Over budget' : 'Remaining') + '</dt><dd>'
         + (period.remaining === null ? 'Set a budget' : usd(Math.abs(period.remaining))) + '</dd></dl></section>';
-    }).join('') + '</div><section class="panel results"><h2>Purchase history</h2>'
+    }).join('') + '</div><section class="panel results"><h2>Retailer spending this year</h2>'
+    + retailerSpending(totals.year.purchases) + '<p class="micro muted">Restaurant receipts this year '
+    + usd(totals.year.purchases.filter(row=>row.type==='restaurant').reduce((sum,row)=>sum+row.total,0)) + '</p></section>'
+    + '<section class="panel results"><h2>Purchase history</h2>'
     + (sorted.length ? '<ul class="row-list">' + sorted.map(receipt => '<li class="list-row"><div class="detail"><strong>'
       + html(receipt.store) + '</strong><div class="muted micro">' + html(receipt.date) + ' · ' + receipt.items.length + ' listed item(s)</div>'
+      + (receipt.tax == null?'':'<div class="micro muted">Tax '+usd(receipt.tax)+'</div>')
+      + (receipt.discounts == null?'':'<div class="micro muted">Receipt discounts '+usd(receipt.discounts)+'</div>')
+      + (receipt.expected == null?'':'<div class="micro muted">Expected '+usd(receipt.expected)
+        +' · actual variance '+usd(receipt.total-receipt.expected)+'</div>')
       + (receipt.items.length ? '<details><summary>Items purchased</summary><ul>' + receipt.items.map(item =>
         '<li>' + html(item.name) + ' · ' + itemDescription(item) + '</li>').join('') + '</ul></details>' : '')
       + '</div><strong class="price">' + usd(receipt.total) + '</strong>' + btn('Edit', 'receipt-edit', 'small quiet', attr('id', receipt.id)
       + ' aria-label="' + html('Edit ' + receipt.store + ' receipt') + '"') + '</li>').join('') + '</ul>'
       : '<p class="muted">Enter a receipt to start tracking purchases.</p>') + '</section>';
+}
+function retailerSpending(receipts) {
+  const groups=new Map();
+  for(const row of receipts) {
+    const entry=groups.get(row.store)??{count:0,total:0,discounts:0,recordedDiscounts:0};
+    entry.count++; entry.total+=row.total;
+    if(row.discounts!=null) { entry.discounts+=row.discounts; entry.recordedDiscounts++; }
+    groups.set(row.store,entry);
+  }
+  return groups.size ? '<ul class="row-list">'+[...groups.entries()].sort((a,b)=>b[1].total-a[1].total).map(([store,row])=>
+    '<li class="list-row"><span class="detail">'+html(store)+' · '+row.count+' visits'+(row.recordedDiscounts
+      ? ' · '+usd(row.discounts)+' recorded discounts on '+row.recordedDiscounts+' receipt(s)' : '')+'</span><strong>'+usd(row.total)+'</strong></li>').join('')+'</ul>'
+    : '<p class="muted">No receipts in this calendar year.</p>';
 }

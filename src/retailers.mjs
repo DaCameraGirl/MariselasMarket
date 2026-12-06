@@ -160,7 +160,8 @@ function searchCatalog(catalog, item) {
   const query = tokens.map(word => '"' + word + '"' + (word.length >= 4 ? '*' : '')).join(' AND ');
   const products = catalog.prepare(`SELECT offerId, productId, upc, gtin, name, brand, size, url
     FROM products WHERE products MATCH ? ORDER BY rank LIMIT 50`).all(query);
-  return products.filter(p => (!item.brand || item.generic || keyText(p.brand) === keyText(item.brand))
+  return products.filter(p => (item.matchMode !== 'exact-name' || keyText(item.name) === keyText(p.name))
+    && (!item.brand || item.generic || keyText(p.brand) === keyText(item.brand))
     && matchesSize(p.size, item.size))
     .sort((a, b) => Number(keyText(b.brand) === keyText(item.brand)) - Number(keyText(a.brand) === keyText(item.brand)))
     .slice(0, 5);

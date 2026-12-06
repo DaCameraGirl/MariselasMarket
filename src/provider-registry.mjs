@@ -2,13 +2,14 @@ import { readFileSync } from 'node:fs';
 import { db } from './database.mjs';
 import { discover as legacyDiscover, livePrices as walmartPrices, providerStatus, shopOnInstacart } from './retailers.mjs';
 import { gtinKey, isCents, normalizePackage } from '../public/pricing.mjs';
+import { convert, keyText } from '../public/domain.mjs';
 
 const names = {
   'walmart-opd': 'Walmart Online Pickup & Delivery', 'walmart-gateway': 'Walmart Agent Gateway',
   'sams-club': 'Sam’s Club', kroger: 'Kroger', publix: 'Publix', 'winn-dixie': 'Winn-Dixie', costco: 'Costco',
   'dollar-general': 'Dollar General', target: 'Target', aldi: 'Aldi', 'family-dollar': 'Family Dollar', 'dollar-tree': 'Dollar Tree',
   bjs: 'BJ’s Wholesale Club', 'food-lion': 'Food Lion', 'save-a-lot': 'Save A Lot', lidl: 'Lidl', 'whole-foods': 'Whole Foods Market',
-  sprouts: 'Sprouts', 'h-e-b': 'H-E-B', albertsons: 'Albertsons', safeway: 'Safeway', meijer: 'Meijer', instacart: 'Instacart',
+  sprouts: 'Sprouts', 'h-e-b': 'H-E-B', albertsons: 'Albertsons', safeway: 'Safeway', meijer: 'Meijer', instacart: 'Instacart', flipp: 'Flipp digital circulars',
 };
 const contacted = new Set(['walmart-gateway', 'sams-club', 'kroger', 'publix', 'winn-dixie', 'costco', 'dollar-general']);
 const restrictions = {
@@ -17,6 +18,7 @@ const restrictions = {
   'sams-club': 'Club-level pricing and membership scope require explicit approval. Walmart access alone does not cover Sam’s Club.',
   kroger: 'Cross-retailer comparisons require explicit permission beyond the public Kroger API use policy.',
   instacart: 'Marketplace handoff only with approved scope. Comparison requires separate written authorization.',
+  flipp: 'Media partnership required for circulars and deals. Display, ZIP, expiry and permitted use must be in the agreement.',
 };
 const approved = process.env.MARKET_RETAILER_CONFIG ? JSON.parse(readFileSync(process.env.MARKET_RETAILER_CONFIG, 'utf8')) : {};
 const health = db.prepare('SELECT health, checked, success FROM provider_health WHERE id=?');
@@ -35,7 +37,33 @@ const marketUrl = input => {
 };
 const text = (value, limit = 150) => typeof value === 'string' ? value.trim().slice(0, limit) : '';
 const validKey = value => typeof value === 'string' && /^[\w.-]{1,100}$/.test(value);
-const validMethods = ['Pickup', 'Delivery'];
+const validMethods = ['Shelf', 'Online', 'Pickup', 'Delivery'];
+const promotionKinds = ['Weekly ad', 'BOGO', 'Digital coupon', 'Loyalty discount', 'Clearance', 'Multi-buy'];
+const observation = db.prepare(`SELECT cents, captured FROM price_observations WHERE retailer=? AND sku=? AND
+  store=? AND zip=? AND method=? AND captured<? AND captured>=? ORDER BY captured DESC LIMIT 1`);
+const insertObservation = db.prepare('INSERT OR IGNORE INTO price_observations VALUES (?,?,?,?,?,?,?)');
+const prune = db.prepare('DELETE FROM price_observations WHERE retailer=? AND captured<?');
+function withHistory(offers) {
+  const limits = new Map();
+  for (const id of Object.keys(names)) {
+    const record = approval(id);
+    if (!record?.scopes.includes('history') || !Number.isInteger(record.historyDays) || record.historyDays < 1 || record.historyDays > 365) {
+      prune.run(id, '9999');
+      continue;
+    }
+    const lower = new Date(Date.now() - record.historyDays * 86_400_000).toISOString();
+    prune.run(id, lower);
+    limits.set(id, lower);
+  }
+  return offers.map(offer => {
+    const lower = limits.get(offer.retailerId);
+    if (!lower) return offer;
+    const key = [offer.retailerId, offer.productId, offer.storeKey, offer.zip, offer.method];
+    const previous = observation.get(...key, offer.retrievedAt, lower);
+    insertObservation.run(...key, offer.priceCents, offer.retrievedAt);
+    return { ...offer, previousObservation: previous ?? null };
+  });
+}
 
 function approval(id) {
   const entry = approved[id];
@@ -44,10 +72,11 @@ function approval(id) {
   return entry;
 }
 const pricingAllowed = entry => ['comparison', 'store-discovery', 'live-pricing'].every(scope => entry?.scopes?.includes(scope));
-function partnerConfig(id) {
+function partnerConfig(id, mode = 'prices') {
   const entry = approval(id);
   const base = marketUrl(entry?.endpoint);
-  if (!pricingAllowed(entry) || !base || base.search || base.hash || !validKey(entry.credentialEnv) || !/^[A-Z][A-Z0-9_]+$/.test(entry.credentialEnv)
+  const permitted = mode === 'promotions' ? entry?.scopes.includes('promotions') && entry?.scopes.includes('display') : pricingAllowed(entry);
+  if (!permitted || !base || base.search || base.hash || !validKey(entry.credentialEnv) || !/^[A-Z][A-Z0-9_]+$/.test(entry.credentialEnv)
     || !Array.isArray(entry.sourceHosts) || !entry.sourceHosts.length
     || !entry.sourceHosts.every(host => typeof host === 'string' && /^[a-z0-9.-]+$/i.test(host))
     || !process.env[entry.credentialEnv]) return null;
@@ -61,17 +90,19 @@ const instacartAuthorized = () => approval('instacart')?.scopes?.includes('shopp
 export function adapterDashboard() {
   return Object.entries(names).map(([id, name]) => {
     const entry = approval(id);
-    const partner = id !== 'walmart-opd' && id !== 'instacart' && partnerConfig(id);
+    const partner = !['walmart-opd', 'instacart', 'flipp'].includes(id) && partnerConfig(id);
+    const media = !['walmart-opd', 'instacart'].includes(id) && partnerConfig(id, 'promotions');
     const credentials = id === 'walmart-opd' ? Boolean(process.env.WALMART_CONSUMER_ID && process.env.WALMART_CLIENT_ID && process.env.WALMART_CLIENT_SECRET)
       : id === 'instacart' ? Boolean(process.env.INSTACART_API_KEY)
         : Boolean(entry?.credentialEnv && process.env[entry.credentialEnv]);
     const enabled = id === 'walmart-opd' ? opdAuthorized() && providerStatus().Walmart === 'Configured for live requests'
-      : id === 'instacart' ? instacartAuthorized() : Boolean(partner);
+      : id === 'instacart' ? instacartAuthorized() : Boolean(partner || media);
     const previous = health.get(id);
     return { id, name, authorization: entry ? 'Approval recorded' : contacted.has(id) ? 'Inquiry submitted' : 'Approval required',
       credentials: credentials ? 'Configured' : 'Not configured', enabled,
       capabilities: id === 'walmart-opd' ? ['Store discovery', 'Pickup quotes', 'Catalog and UPC matching']
-        : id === 'instacart' ? ['Shopping handoff'] : partner ? ['Store discovery', 'Live quotes', 'Product and UPC matching'] : [],
+        : id === 'instacart' ? ['Shopping handoff'] : [...(partner ? ['Store discovery', 'Live quotes', 'Product and UPC matching'] : []),
+          ...(media ? ['Authorized promotions'] : [])],
       health: enabled ? previous?.health ?? 'Awaiting first retrieval'
         : id === 'walmart-opd' && credentials && opdAuthorized() ? 'Catalog import required' : 'Disabled',
       lastChecked: previous?.checked ?? null, lastSuccess: previous?.success ?? null,
@@ -106,7 +137,8 @@ function partnerStores(rows, id, zip, radius) {
       || !methods.length || typeof row.distance !== 'number' || row.distance < 0 || row.distance > radius) return [];
     seen.add(row.id);
     return [{ id: row.id, storeKey: id + ':' + row.id, retailer: names[id], retailerId: id,
-      name: text(row.name), address: text(row.address, 250), distance: row.distance, methods }];
+      name: text(row.name), address: text(row.address, 250), distance: row.distance, methods,
+      roadMiles: Number.isFinite(row.roadMiles) && row.roadMiles >= 0 && row.roadMiles <= 250 ? row.roadMiles : null }];
   }).sort((a,b) => a.distance - b.distance);
 }
 export function normalizePartnerQuote(row, id, store, item, zip, hosts, receivedAt = Date.now()) {
@@ -120,6 +152,13 @@ export function normalizePartnerQuote(row, id, store, item, zip, hosts, received
     || !Number.isFinite(captured) || captured > receivedAt + 30_000 || receivedAt - captured > 15 * 60_000
     || typeof row.membershipRequired !== 'boolean') return null;
   if (item.upc && gtinKey(item.upc) !== (gtinKey(row.gtin) ?? gtinKey(row.upc))) return null;
+  if (!item.generic && item.brand && keyText(item.brand) !== keyText(row.brand)) return null;
+  if (item.matchMode === 'exact-name' && !item.upc && keyText(item.name) !== keyText(row.name)) return null;
+  if (item.size && keyText(item.size) !== keyText(size)) {
+    const wanted = normalizePackage(item.size);
+    const amount=wanted?convert(pkg.qty,pkg.unit,wanted.unit):null;
+    if (amount===null || Math.abs(amount-wanted.qty)>wanted.qty*0.0001) return null;
+  }
   return { retailer: names[id], retailerId: id, storeKey: store.storeKey, store, lineId: item.id,
     productId: row.productId, offerId: row.productId, name: text(row.name), brand: text(row.brand),
     upc: gtinKey(row.upc) ? row.upc : '', gtin: gtinKey(row.gtin) ? row.gtin : '', size, package: pkg, zip,
@@ -128,6 +167,15 @@ export function normalizePartnerQuote(row, id, store, item, zip, hosts, received
     membershipFeeCents: isCents(row.membershipFeeCents) ? row.membershipFeeCents : null,
     fulfillmentFeeCents: isCents(row.fulfillmentFeeCents) ? row.fulfillmentFeeCents : null,
     maxPacks: Number.isSafeInteger(row.maxPacks) && row.maxPacks > 0 ? row.maxPacks : null,
+    taxPerPackCents: isCents(row.taxPerPackCents) ? row.taxPerPackCents : null,
+    depositPerPackCents: isCents(row.depositPerPackCents) ? row.depositPerPackCents : null,
+    coupons: Array.isArray(row.coupons) ? row.coupons.slice(0,12).filter(coupon => validKey(coupon?.id)).map(coupon => ({
+      id: id + ':' + coupon.id, group: text(coupon.group,60), minPacks: coupon.minPacks, maxUses: coupon.maxUses,
+      discountCents: coupon.discountCents, startsAt: text(coupon.startsAt,40), endsAt: text(coupon.endsAt,40),
+      membersOnly: coupon.membersOnly, requiresClip: coupon.requiresClip, withPromotion: coupon.withPromotion,
+      methods: Array.isArray(coupon.methods) ? coupon.methods.filter(method => validMethods.includes(method)) : [],
+      stackableWith: Array.isArray(coupon.stackableWith) ? coupon.stackableWith.filter(validKey).slice(0,8).map(key => id + ':' + key) : [],
+    })) : [],
     promotion: row.promotion && typeof row.promotion === 'object' ? {
       type: text(row.promotion.type, 12), startsAt: text(row.promotion.startsAt, 40), endsAt: text(row.promotion.endsAt, 40),
       limitGroups: row.promotion.limitGroups, quantity: row.promotion.quantity, totalCents: row.promotion.totalCents,
@@ -135,7 +183,7 @@ export function normalizePartnerQuote(row, id, store, item, zip, hosts, received
     } : null };
 }
 function enabledPartners() {
-  return Object.keys(names).filter(id => !['walmart-opd', 'instacart'].includes(id))
+  return Object.keys(names).filter(id => !['walmart-opd', 'instacart', 'flipp'].includes(id))
     .map(id => [id, partnerConfig(id)]).filter(([, config]) => config);
 }
 async function connected(id, fn) {
@@ -174,8 +222,8 @@ export function publicationStatus() {
     Instacart: instacartAuthorized() ? 'Shopping handoff enabled' : 'Authorization required',
   };
 }
-export async function marketPrices(zip, radius, items, preferred) {
-  const tasks = enabledPartners().map(([id, config]) => connected(id, async () => {
+export async function marketPrices(zip, radius, items, preferred, { monitor=false }={}) {
+  const tasks = enabledPartners().filter(([id])=>!monitor||approval(id)?.scopes.includes('monitoring')).map(([id, config]) => connected(id, async () => {
     const stores = (await partnerDiscovery(id, config, zip, radius))
       .sort((a,b) => Number(preferred.includes(b.storeKey)) - Number(preferred.includes(a.storeKey))).slice(0, 4);
     if (!stores.length) return { stores, offers: [] };
@@ -188,7 +236,7 @@ export async function marketPrices(zip, radius, items, preferred) {
     return { stores, offers, success: !rejected || offers.length > 0, health: rejected ? 'Some quotes failed verification' : 'Healthy' };
   }));
   let walmartStatus = publicationStatus().Walmart;
-  if (opdAuthorized() && walmartStatus === 'Configured for live requests') {
+  if (opdAuthorized() && walmartStatus === 'Configured for live requests' && (!monitor||approval('walmart-opd')?.scopes.includes('monitoring'))) {
     tasks.push(connected('walmart-opd', async () => {
       const result = await walmartPrices(zip, radius, items,
         preferred.filter(key => key.startsWith('walmart:')).map(key => key.slice(8)));
@@ -200,8 +248,10 @@ export async function marketPrices(zip, radius, items, preferred) {
     }));
   }
   const responses = await Promise.all(tasks);
-  const offers = responses.flatMap(result => result.offers ?? []);
-  return { offers, stores: responses.flatMap(result => result.stores ?? []),
+  const offers = withHistory(responses.flatMap(result => result.offers ?? []));
+  const affiliations={ 'walmart-opd':'walmart', 'walmart-gateway':'walmart', safeway:'albertsons' };
+  const independentRetailers=new Set(offers.map(offer=>affiliations[offer.retailerId]??offer.retailerId)).size;
+  return { offers, stores: responses.flatMap(result => result.stores ?? []), independentRetailers, verifiedCrossRetailer:independentRetailers>=2,
     summary: offers.length ? 'Verified prices returned' : 'No verified prices are available for this search.',
     status: { ...publicationStatus(), Walmart: walmartStatus },
     coverage: Object.fromEntries(items.map(item => [item.id, offers.some(offer => offer.lineId === item.id)
@@ -214,4 +264,27 @@ export async function marketHandoff(items) {
     record('instacart', 'Healthy', true);
     return link;
   } catch (error) { record('instacart', 'Unavailable'); throw error; }
+}
+export async function marketPromotions(zip, radius) {
+  const jobs = Object.keys(names).filter(id => !['walmart-opd','instacart'].includes(id)).map(id => [id, partnerConfig(id,'promotions')])
+    .filter(([,config]) => config);
+  const sources = await Promise.all(jobs.map(([id,config]) => connected(id, async () => {
+    const data = await partnerRequest(config, 'promotions', { zip, radius });
+    if (!Array.isArray(data.promotions) || data.promotions.length > 500) throw new Error('Invalid promotions response');
+    const now = Date.now();
+    return { promotions: data.promotions.flatMap(row => {
+      const url = marketUrl(row.sourceUrl);
+      const captured = Date.parse(row.retrievedAt), from = Date.parse(row.startsAt), to = Date.parse(row.endsAt);
+      if (!validKey(row.id) || row.zip !== zip || !promotionKinds.includes(row.kind) || !text(row.title)
+        || !url || !config.hosts.has(url.hostname) || !Number.isFinite(captured) || captured > now + 30_000
+        || now - captured > 24 * 60 * 60_000 || !Number.isFinite(from) || !Number.isFinite(to) || now < from || now >= to) return [];
+      return [{ id: id + ':' + row.id, retailerId: id, retailer: text(row.retailerName) || names[id],
+        title: text(row.title), product: text(row.product), kind: row.kind, sourceUrl: url.href,
+        store: text(row.store,200), startsAt: new Date(from).toISOString(), expires: new Date(to).toISOString(),
+        eligibility: text(row.eligibility,500), terms: text(row.terms,500), limit: text(row.limit,120),
+        requiresClip: row.requiresClip === true, retrievedAt: new Date(captured).toISOString(), zip }];
+    }) };
+  })));
+  return { promotions: sources.flatMap(row => row.promotions ?? []), enabled: jobs.map(([id]) => names[id]),
+    unavailable: jobs.filter((_,index) => sources[index].health === 'Unavailable').map(([id]) => names[id]) };
 }

@@ -19,6 +19,29 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS sessions_expires ON sessions(expires);
   CREATE TABLE IF NOT EXISTS invites (hash TEXT PRIMARY KEY, expires INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS family_links (
+    member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('editor','shopper','viewer'))
+  );
+  CREATE INDEX IF NOT EXISTS family_owner ON family_links(owner);
+  CREATE TABLE IF NOT EXISTS family_invites (
+    hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    role TEXT NOT NULL CHECK (role IN ('editor','shopper','viewer')), expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS restaurant_oauth (
+    hash TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, provider TEXT NOT NULL,
+    verifier TEXT NOT NULL, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS restaurant_links (
+    member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, provider TEXT NOT NULL,
+    token TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(member,provider)
+  );
+  CREATE TABLE IF NOT EXISTS price_observations (
+    retailer TEXT NOT NULL, sku TEXT NOT NULL, store TEXT NOT NULL, zip TEXT NOT NULL, method TEXT NOT NULL,
+    cents INTEGER NOT NULL, captured TEXT NOT NULL, PRIMARY KEY(retailer,sku,store,zip,method,captured)
+  );
+  CREATE INDEX IF NOT EXISTS observation_retention ON price_observations(retailer,captured);
   CREATE TABLE IF NOT EXISTS provider_health (
     id TEXT PRIMARY KEY, health TEXT NOT NULL, checked TEXT NOT NULL, success TEXT
   );

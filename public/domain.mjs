@@ -3,7 +3,7 @@ export const keyText = value => tidy(value).toLowerCase().replace(/[^a-z0-9]+/g,
 export const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const slots = ['Breakfast', 'Lunch', 'School lunch', 'Dinner', 'Snacks'];
 export const units = ['each', 'pack', 'lb', 'oz', 'g', 'kg', 'fl oz', 'cup', 'pt', 'qt', 'gal', 'ml', 'l', 'tbsp', 'tsp'];
-export const categories = ['Produce', 'Meat & seafood', 'Dairy & eggs', 'Bakery', 'Dry goods', 'Frozen', 'Household', 'Personal care', 'Pet supplies', 'Other'];
+export const categories = ['Produce', 'Meat & seafood', 'Dairy & eggs', 'Bakery', 'Dry goods', 'Frozen', 'Household', 'Cleaning & laundry', 'Paper goods', 'Personal care', 'Baby supplies', 'Pet supplies', 'School supplies', 'Other'];
 const measures = {
   each: ['count', 1], pack: ['pack', 1], lb: ['weight', 453.59237], oz: ['weight', 28.349523125],
   g: ['weight', 1], kg: ['weight', 1000], 'fl oz': ['volume', 29.5735295625], cup: ['volume', 236.5882365],

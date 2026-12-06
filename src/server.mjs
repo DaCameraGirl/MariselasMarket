@@ -1,8 +1,13 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { findZip, lookup } from './location.mjs';
-import { adapterDashboard, marketDiscover, marketHandoff, marketPrices, publicationStatus } from './provider-registry.mjs';
-import { accountInfo, authenticate, logout, privateMode, session, updateAccount } from './accounts.mjs';
+import { adapterDashboard, marketDiscover, marketHandoff, marketPrices, marketPromotions, publicationStatus } from './provider-registry.mjs';
+import { getRecalls } from './recalls.mjs';
+import { importRecipeLink } from './recipe-import.mjs';
+import { discoverDining, quoteDining, restaurantStatus, releaseCheckout, cuisines } from './restaurants.mjs';
+import { startRestaurantLink, completeRestaurantLink, restaurantAccountLinks, unlinkRestaurant } from './restaurant-oauth.mjs';
+import { accountInfo, authenticate, logout, privateMode, session, updateAccount,
+  familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
 
@@ -16,6 +21,8 @@ const assets = new Map([
   ['/domain.mjs', ['domain.mjs', 'text/javascript']],
   ['/pricing.mjs', ['pricing.mjs', 'text/javascript']],
   ['/household.mjs', ['household.mjs', 'text/javascript']],
+  ...['receipt','meal-tools','pantry-tools','media','savings','route-tools','recall-match','expansion-view','offline','cook-order','restaurant-view'].map(name =>
+    ['/' + name + '.mjs', [name + '.mjs', 'text/javascript']]),
   ['/manifest.webmanifest', ['manifest.webmanifest', 'application/manifest+json']],
   ['/worker.js', ['worker.js', 'text/javascript']],
   ['/icon-192.png', ['icon-192.png', 'image/png']],
@@ -24,6 +31,17 @@ const assets = new Map([
   ['/display.woff2', ['display.woff2', 'font/woff2']],
   ['/body.woff2', ['body.woff2', 'font/woff2']],
 ]);
+const libs = new Map([
+  ['/vendor/ocr/tesseract.min.js', ['tesseract.js/dist/tesseract.min.js','text/javascript']],
+  ['/vendor/ocr/worker.min.js', ['tesseract.js/dist/worker.min.js','text/javascript']],
+  ['/vendor/ocr/language/eng.traineddata.gz', ['@tesseract.js-data/eng/4.0.0_best_int/eng.traineddata.gz','application/gzip']],
+  ['/vendor/barcode.js', ['@zxing/library/umd/index.min.js','text/javascript']],
+]);
+for (const name of ['tesseract-core', 'tesseract-core-simd', 'tesseract-core-lstm', 'tesseract-core-simd-lstm',
+  'tesseract-core-relaxedsimd', 'tesseract-core-relaxedsimd-lstm']) {
+  libs.set('/vendor/ocr/core/' + name + '.wasm.js', ['tesseract.js-core/' + name + '.wasm.js','text/javascript']);
+  libs.set('/vendor/ocr/core/' + name + '.wasm', ['tesseract.js-core/' + name + '.wasm','application/wasm']);
+}
 const limits = new Map();
 const accountLimits = new Map();
 const host = process.env.HOST || '127.0.0.1';
@@ -94,7 +112,8 @@ function prepareItems(body) {
     if (item.upc && !gtinKey(item.upc)) throw new HttpError(400, 'Enter a UPC or GTIN with a valid check digit.');
     return { id: item.id, name: tidy(item.name), qty: item.qty, unit: item.unit, upc: item.upc || '',
       brand: typeof item.brand === 'string' ? tidy(item.brand).slice(0, 80) : '',
-      size: typeof item.size === 'string' ? tidy(item.size).slice(0, 50) : '', generic: item.generic !== false };
+      size: typeof item.size === 'string' ? tidy(item.size).slice(0, 50) : '', generic: item.generic !== false,
+      matchMode: item.matchMode === 'exact-name' ? 'exact-name' : 'review-equivalents' };
   });
 }
 function checkLocation(zip, radius) {
@@ -119,15 +138,26 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
   res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
     const url = new URL(req.url, 'http://local.invalid');
     if (url.pathname.startsWith('/api/')) {
+      const oauth = url.pathname.match(/^\/api\/restaurants\/oauth\/([a-z]+)$/);
+      if (req.method==='GET' && oauth) {
+        await completeRestaurantLink(session(req),oauth[1],url.searchParams.get('state'),url.searchParams.get('code'));
+        res.writeHead(303,{ Location:'/#cook-order', 'Cache-Control':'no-store' });
+        return res.end();
+      }
       if (!sameOrigin(req) || req.headers['sec-fetch-site'] && !['same-origin', 'none'].includes(req.headers['sec-fetch-site'])) {
         throw new HttpError(403, 'Cross-origin requests are unavailable.');
       }
       const user = session(req);
-      if (req.method === 'GET' && url.pathname === '/api/account') return reply(res, 200, accountInfo(user));
+      if (req.method === 'GET' && url.pathname === '/api/account') {
+        if (user && url.searchParams.get('ifVersion') === String(user.version) && url.searchParams.get('role') === user.role) {
+          return reply(res, 200, { email: user.email, role: user.role, version: user.version, unchanged: true });
+        }
+        return reply(res, 200, accountInfo(user));
+      }
       if (req.method === 'POST' && ['/api/account/login', '/api/account/register'].includes(url.pathname)) {
         limitAccount(req);
         return reply(res, 200, await authenticate(req, res, await readJson(req), url.pathname.endsWith('/register')));
@@ -141,7 +171,64 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
         if (!user) throw new HttpError(401, 'Sign in to save this household.');
         return reply(res, 200, updateAccount(user, await readJson(req, 1_500_000)));
       }
+      if (url.pathname.startsWith('/api/family/')) {
+        if (!user) throw new HttpError(401, 'Sign in to use family sharing.');
+        if (req.method === 'GET' && url.pathname === '/api/family/members') return reply(res, 200, { members: familyMembers(user) });
+        if (req.method === 'POST') {
+          const body = await readJson(req, 8000);
+          if (url.pathname === '/api/family/invite') return reply(res, 200, familyInvite(user, body.role));
+          if (url.pathname === '/api/family/member') return reply(res, 200, { members: manageFamily(user, body.email, body.role) });
+          if (url.pathname === '/api/family/check') return reply(res, 200, sharedChecklist(user, body));
+          if (url.pathname === '/api/family/meal') return reply(res, 200, mealRequest(user, body));
+          if (url.pathname === '/api/family/delete-account') {
+            limitAccount(req);
+            return reply(res, 200, await deleteAccount(user, res, body));
+          }
+        }
+      }
       if (privateMode && !user) throw new HttpError(401, 'Sign in for private review.');
+      if (url.pathname.startsWith('/api/restaurants/')) {
+        const action=url.pathname.split('/').at(-1);
+        if (req.method==='GET' && action==='status') return reply(res,200,{providers:restaurantStatus(), linked:restaurantAccountLinks(user)});
+        if (req.method==='POST') {
+          const body=await readJson(req,8000);
+          if (action==='search'||action==='quote') {
+            checkLocation(body.zip,body.radius);
+            if (action==='search') {
+              return reply(res,200,await withProviderLimit(req,()=>discoverDining({zip:body.zip,radius:body.radius,
+                category:cuisines.includes(body.category)?body.category:'Any',
+                query:typeof body.query==='string'?tidy(body.query).slice(0,100):''})));
+            }
+            if (!Number.isInteger(body.servings)||body.servings<1||body.servings>100||!Number.isInteger(body.leftovers)
+              ||body.leftovers<0||body.leftovers+body.servings>120||!Number.isSafeInteger(body.tip)||body.tip<0||body.tip>100_000
+              ||body.method&&!['Pickup','Delivery'].includes(body.method)
+              ||typeof body.restaurantId!=='string'||!/^[\w.-]{1,100}$/.test(body.restaurantId)) {
+              throw new HttpError(400,'Enter valid servings, leftovers, and fulfillment details.');
+            }
+            const address=typeof body.address==='string'?tidy(body.address).slice(0,260):'';
+            if (address && body.destinationConsent !== true) throw new HttpError(400,'Confirm permission to send your address for the delivery quote.');
+            return reply(res,200,await withProviderLimit(req,()=>quoteDining({
+              ...body,useLinked:body.useLinked===true,address:address||undefined,name:typeof body.name==='string'?tidy(body.name).slice(0,100):'',
+              couponCode:typeof body.couponCode==='string'?tidy(body.couponCode).slice(0,60):'',
+            },user)));
+          }
+          if (!user) throw new HttpError(401,'Sign in before linking accounts or opening a checkout.');
+          if (action==='link') return reply(res,200,startRestaurantLink(user,body.provider));
+          if (action==='unlink') return reply(res,200,unlinkRestaurant(user,body.provider));
+          if (action==='checkout') return reply(res,200,releaseCheckout(body.handoff,user,body.confirmed));
+        }
+      }
+      if (req.method === 'GET' && url.pathname === '/api/recalls') return reply(res, 200, { sources: await getRecalls() });
+      if (req.method === 'POST' && url.pathname === '/api/recipe-link') {
+        const body = await readJson(req, 4000);
+        if (typeof body.url !== 'string' || body.url.length > 1800) throw new HttpError(400, 'Enter an approved recipe URL.');
+        return reply(res, 200, await withProviderLimit(req, () => importRecipeLink(body.url)));
+      }
+      if (req.method === 'GET' && url.pathname === '/api/promotions') {
+        const zip = url.searchParams.get('zip'), radius = Number(url.searchParams.get('radius'));
+        checkLocation(zip, radius);
+        return reply(res, 200, await withProviderLimit(req, () => marketPromotions(zip, radius)));
+      }
       if (req.method === 'GET' && url.pathname === '/api/status') return reply(res, 200, publicationStatus());
       if (req.method === 'GET' && url.pathname === '/api/integrations') return reply(res, 200, { retailers: adapterDashboard() });
       if (req.method === 'GET' && url.pathname === '/api/location') return reply(res, 200, { places: lookup(url.searchParams) });
@@ -163,7 +250,7 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
         if (!Array.isArray(preferred) || preferred.length > 100 || !preferred.every(id => typeof id === 'string'
           && /^[\w.-]{1,40}:[\w.-]{1,100}$/.test(id))) throw new HttpError(400, 'Invalid preferred-store selection.');
         return reply(res, 200, await withProviderLimit(req,
-          () => marketPrices(body.zip, body.radius, items, [...preferred, ...storeIds.map(id => 'walmart:' + id)])));
+          () => marketPrices(body.zip, body.radius, items, [...preferred, ...storeIds.map(id => 'walmart:' + id)], {monitor:body.monitor===true})));
       }
       if (req.method === 'POST' && url.pathname === '/api/instacart') {
         const items = prepareItems(await readJson(req));
@@ -172,10 +259,11 @@ const server = createServer({ requestTimeout: 15_000, headersTimeout: 10_000 }, 
       }
       throw new HttpError(404, 'This API route does not exist.');
     }
-    const asset = assets.get(url.pathname);
+    const library = libs.get(url.pathname);
+    const asset = library ?? assets.get(url.pathname);
     if (!asset || !['GET', 'HEAD'].includes(req.method)) throw new HttpError(404, 'Page not found.');
     const [filename, type] = asset;
-    const data = await readFile(new URL('../public/' + filename, import.meta.url));
+    const data = await readFile(new URL((library ? '../node_modules/' : '../public/') + filename, import.meta.url));
     res.writeHead(200, { 'Content-Type': type + (type.startsWith('text/') ? '; charset=utf-8' : ''),
       'Content-Length': data.length, 'Cache-Control': type.startsWith('text/') ? 'no-cache' : 'public, max-age=3600' });
     res.end(req.method === 'HEAD' ? undefined : data);
