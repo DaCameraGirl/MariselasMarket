@@ -15,7 +15,7 @@ const password = hosted ? randomUUID() : 'a-strong-review-only-password';
 const directory=await mkdtemp(join(tmpdir(),'mariselas-browser-'));
 const env={...process.env,MARKET_DB:join(directory,'market.sqlite'),PORT:'0',HOST:'127.0.0.1',
   MARKET_EDITION:'marisela',MARKET_REQUIRE_ACCOUNT:'true',MARKET_ALLOW_GUESTS:'true',MARKET_SECURE_COOKIES:'false',MARKET_ORIGIN:'',MARKET_RETAILER_CONFIG:'',
-  MARKET_RESTAURANT_CONFIG:''};
+  MARKET_RESTAURANT_CONFIG:'',MARKET_RECIPE_HOSTS:''};
 const invite=hosted ? process.env.MARKET_REVIEW_INVITE
   : execFileSync(process.execPath,['src/invite.mjs'],{encoding:'utf8',env}).trim().split(' ').at(-1);
 const server=hosted ? null : spawn(process.execPath,['src/server.mjs'],{env,stdio:['ignore','pipe','inherit']});
@@ -39,6 +39,7 @@ try {
   const button=name=>page.getByRole('button',{name,exact:true});
   const heading=name=>page.getByRole('heading',{name,exact:true}).waitFor();
   const nav=name=>page.locator('nav').getByRole('link',{name,exact:true}).click();
+  const construction=(feature, target=page)=>target.getByText('Under construction · ' + feature, { exact:false }).waitFor();
   const sessionName = hosted ? '__Host-market_session' : 'market_session';
   const guestStorage = 'mariselas-market.household.v1';
   await page.goto(origin);
@@ -85,6 +86,7 @@ try {
   await page.getByLabel('Item name').fill('Guest pantry stock');
   await button('Add item').click();
   await nav('Cook or Order');
+  await construction('Live restaurant search and checkout');
   await button('Enter prices').click();
   await page.getByLabel('Meal or restaurant').fill('Guest restaurant meal');
   await page.getByLabel('Cooking total in USD').fill('20.50');
@@ -231,16 +233,29 @@ try {
   await button('Price a home recipe').click();
   await button('Review ingredient costs').click();
   await heading('BasketScout');
+  await construction('Live grocery prices');
+  await construction('Nearby store lookup');
+  await construction('Instacart shopping handoff');
   await page.getByText('No verified prices are available',{exact:false}).waitFor();
   await page.setViewportSize({width:390,height:844});
   for(const name of ['Home','Meal planner','Recipes','Grocery list','Pantry','BasketScout','Budget','Savings','Cook or Order']){
     await nav(name);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Overflow on '+name);
   }
+  await nav('Savings');
+  await construction('Live deals and coupons');
+  await construction('Live price watches');
+  await nav('Recipes');
+  await button('Import recipe').click();
+  await construction('Recipe link import', page.getByRole('dialog'));
+  await button('Paste recipe text').waitFor();
+  await button('Read a photo').waitFor();
+  await button('Close').click();
   await page.getByRole('link',{name:'Food safety',exact:true}).click();
   await heading('Food safety');
   await page.getByRole('link',{name:'Warehouse clubs',exact:true}).click();
   await heading('Warehouse clubs');
+  await construction('Live warehouse club comparison');
   await button('Theme').click();
   await page.getByLabel('Theme').selectOption('dark');
   await button('Save appearance').click();
@@ -260,6 +275,7 @@ try {
     await mobilePage.reload();
     await mobilePage.getByText('Mobile guest groceries', { exact: true }).waitFor();
     await mobileNav('Cook or Order');
+    await construction('Live restaurant search and checkout', mobilePage);
     await mobileButton('Enter prices').click();
     await mobilePage.getByLabel('Meal or restaurant').fill('Mobile dinner');
     await mobilePage.getByLabel('Cooking total in USD').fill('0');

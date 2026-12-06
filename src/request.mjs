@@ -1,8 +1,8 @@
 import { readFile } from 'node:fs/promises';
 import { findZip, lookup } from './location.mjs';
-import { adapterDashboard, marketDiscover, marketHandoff, marketPrices, marketPromotions, publicationStatus } from './provider-registry.mjs';
+import { adapterDashboard, marketAvailability, marketDiscover, marketHandoff, marketPrices, marketPromotions, publicationStatus } from './provider-registry.mjs';
 import { getRecalls } from './recalls.mjs';
-import { importRecipeLink } from './recipe-import.mjs';
+import { importRecipeLink, recipeLinksAvailable } from './recipe-import.mjs';
 import { discoverDining, quoteDining, restaurantStatus, releaseCheckout, cuisines } from './restaurants.mjs';
 import { startRestaurantLink, completeRestaurantLink, restaurantAccountLinks, unlinkRestaurant } from './restaurant-oauth.mjs';
 import { accountInfo, authenticate, guestAccess, logout, privateMode, session, updateAccount,
@@ -225,7 +225,10 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         checkLocation(zip, radius);
         return reply(res, 200, await withProviderLimit(req, () => marketPromotions(zip, radius)));
       }
-      if (req.method === 'GET' && url.pathname === '/api/status') return reply(res, 200, publicationStatus());
+      if (req.method === 'GET' && url.pathname === '/api/status') return reply(res, 200, {
+        ...publicationStatus(),
+        availability: { ...marketAvailability(), recipeLinks: recipeLinksAvailable() },
+      });
       if (req.method === 'GET' && url.pathname === '/api/integrations') return reply(res, 200, { retailers: adapterDashboard() });
       if (req.method === 'GET' && url.pathname === '/api/location') return reply(res, 200, { places: lookup(url.searchParams) });
       if (req.method === 'GET' && url.pathname === '/api/stores') {

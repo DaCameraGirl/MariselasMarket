@@ -1,4 +1,4 @@
-import { html, btn, attr, link, usd, itemDescription, options } from './views.mjs';
+import { html, btn, attr, link, usd, itemDescription, options, underConstruction } from './views.mjs';
 import { state, dateKey } from './state.mjs';
 import { days, keyText, round } from './domain.mjs';
 import { matchNotices } from './recall-match.mjs';
@@ -28,6 +28,8 @@ export function safety(data, error, query, extra) {
       + '<p class="muted">Feed ' + html(source.state) + ' · ' + source.notices.length + ' records loaded.</p>'
       + (source.fetchedAt ? '<p class="micro">Retrieved ' + html(timestamp(source.fetchedAt)) + '</p>' : '')
       + (source.publishedThrough ? '<p class="micro">Source data through ' + html(source.publishedThrough) + '</p>' : '')
+      + (source.name === 'USDA FSIS' && source.state !== 'available'
+        ? underConstruction('Automatic USDA FSIS updates', 'Use the official notices link for current recalls.') : '')
       + external(source.home, 'Browse official notices') + '</article>').join('') + '</div>'
       + '<div class="section-head results"><label>Filter loaded notices<input id="recall-query" value="' + html(query)
       + '" placeholder="Product, brand or recall number"></label></div>'
@@ -43,12 +45,13 @@ export function safety(data, error, query, extra) {
           + external(n.sourceUrl, 'Official source') + '</article>';
       }).join('') + (!shown.length ? '<p class="info">No notices matched the loaded records.</p>' : '') + '</div>' : '');
 }
-export function savings(data, error, watchResults) {
+export function savings(data, error, watchResults, availability) {
   const now = Date.now();
   const promotions = data?.promotions.filter(row => Date.parse(row.expires) > now && now - Date.parse(row.retrievedAt) < 86_400_000) ?? [];
   return title('Savings center', 'Find authorized circulars and coupons, and check prices on products you follow.',
     btn('Check local deals', 'refresh-savings', 'primary') + btn('Follow a product', 'watch-add'))
     + '<div class="stack"><section class="panel"><h2>Deals in your ZIP</h2>'
+    + (availability?.promotions === false ? underConstruction('Live deals and coupons', 'This needs an approved retailer feed.') : '')
     + (error ? '<p class="info warn">' + html(error) + '</p>' : '') + (data?.unavailable?.length ? '<p class="info warn">Unavailable feeds: '
       + html(data.unavailable.join(', ')) + '</p>' : '')
     + (promotions.length ? '<div class="recipe-grid results">' + promotions.map(row => '<article class="recipe-card"><span class="eyebrow">'
@@ -60,6 +63,7 @@ export function savings(data, error, watchResults) {
       + '</div></article>').join('') + '</div>' : '<p class="muted">No authorized current circulars or deals are available for this area.</p>')
     + '</section><section class="panel"><div class="section-head"><h2>Price watch</h2>'
     + btn('Check watched prices', 'check-watch', 'small') + '</div><p class="muted micro">Price drops use licensed history. Automatic checks run every 30 minutes while this page is open and only with providers that allow monitoring.</p>'
+    + (availability?.priceWatch === false ? underConstruction('Live price watches', 'You can save products to your watch list.') : '')
     + btn(state.watchAuto ? 'Pause automatic checks' : 'Enable automatic checks','watch-auto','small quiet')
     + (state.watch.length ? '<ul class="row-list">' + state.watch.map(item => {
       const cached = watchResults?.[item.id];
@@ -87,7 +91,7 @@ export function pantryDetails() {
         + '</li>').join('') + '</ul></section>' : '';
     }).join('') + '</div>' : '<section class="panel results"><p class="muted">Add items to organize your pantry, refrigerator or freezer.</p></section>');
 }
-export function warehouse(lines, settings) {
+export function warehouse(lines, settings, availability) {
   const active = lines.filter(line => Date.now() - Date.parse(line.offer.retrievedAt) <= 15 * 60_000);
   const names = new Map(active.map(line => [line.offer.lineId, line.offer.lineId]));
   const id = settings.line || [...names][0]?.[0];
@@ -99,6 +103,7 @@ export function warehouse(lines, settings) {
   const point = club && retail ? breakEven(club.total, retail.total, club.offer.membershipFeeCents ?? null, settings.annual) : null;
   return title('Warehouse clubs', 'Compare Sam’s Club, Costco and BJ’s packages against smaller alternatives.',
     btn('Storage and usage settings', 'bulk-settings', 'primary') + link('Find live prices', 'basket'))
+    + (availability?.clubPrices === false ? underConstruction('Live warehouse club comparison', 'You can save storage and usage settings while club prices are unavailable.') : '')
     + '<section class="panel">' + (names.size ? '<label>Compare a grocery line<select id="bulk-line">'
       + [...new Set(active.map(line => line.offer.lineId))].map(value => '<option value="' + html(value) + '"'
         + (value === id ? ' selected' : '') + '>' + html(value.split('|')[0]) + '</option>').join('')

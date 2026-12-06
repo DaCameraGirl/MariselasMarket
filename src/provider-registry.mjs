@@ -222,6 +222,21 @@ export function publicationStatus() {
     Instacart: instacartAuthorized() ? 'Shopping handoff enabled' : 'Authorization required',
   };
 }
+export function marketAvailability() {
+  const partners = enabledPartners().map(([id]) => id);
+  const walmartDiscovery = opdAuthorized()
+    && Boolean(process.env.WALMART_CONSUMER_ID && process.env.WALMART_CLIENT_ID && process.env.WALMART_CLIENT_SECRET);
+  const pricing = walmartDiscovery && providerStatus().Walmart === 'Configured for live requests'
+    ? [...partners, 'walmart-opd'] : partners;
+  return {
+    groceryPrices: pricing.length > 0,
+    storeDiscovery: partners.length > 0 || walmartDiscovery,
+    clubPrices: pricing.some(id => ['sams-club', 'costco', 'bjs'].includes(id)),
+    promotions: Object.keys(names).some(id => !['walmart-opd', 'instacart'].includes(id) && partnerConfig(id, 'promotions')),
+    priceWatch: pricing.some(id => approval(id)?.scopes.includes('monitoring')),
+    shoppingHandoff: instacartAuthorized(),
+  };
+}
 export async function marketPrices(zip, radius, items, preferred, { monitor=false }={}) {
   const tasks = enabledPartners().filter(([id])=>!monitor||approval(id)?.scopes.includes('monitoring')).map(([id, config]) => connected(id, async () => {
     const stores = (await partnerDiscovery(id, config, zip, radius))

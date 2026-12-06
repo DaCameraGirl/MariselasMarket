@@ -38,6 +38,8 @@ Cook or Order compares verified recipe ingredient checkout against authorized re
 
 ## Private review and PWA
 
+The review site marks live features awaiting a connection or approval as **Under construction**. Local meal planning, grocery lists, pantry tools, receipt entry and scanning, and manual Cook or Order comparisons stay available.
+
 See the [private review package](docs/private-review.md) for HTTPS, invite-only review, the persistent volume and the container. The app is installable on supporting browsers. Its service worker caches the app shell, fonts and imagery. Account endpoints and retrieved prices are outside the offline cache. Account holders can save an optional encrypted offline copy of the current menu and shopping list. Signed-in changes require the server to persist; if sync fails, the app displays an unsaved state and provides a retry. Concurrent updates use an optimistic revision to prevent silent overwrites.
 
 ## Assets

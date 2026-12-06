@@ -15,6 +15,8 @@ export const itemDescription = item => html(item.qty) + ' ' + html(item.unit)
   + (item.brand ? ' · ' + html(item.brand) + (item.generic === false ? ' only' : ' preferred') : '')
   + (item.size ? ' · ' + html(item.size) : '') + (item.upc ? ' · UPC ' + html(item.upc) : '');
 export const attr = (name, value) => 'data-' + name + '="' + html(value) + '"';
+export const underConstruction = (feature, detail) =>
+  '<p class="info warn"><strong>Under construction</strong> · ' + html(feature) + '. ' + html(detail) + '</p>';
 export const usd = cents => (cents / 100).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
 export const placeLabel = () => state.location ? state.location.city + ', ' + state.location.state + ' ' + state.location.zip : 'Set your shopping location';
 const shortDate = key => parseDate(key).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
@@ -155,8 +157,10 @@ export function basketPlan(list, market) {
 export function basket(list, market) {
   const { remaining, data, expiry, comparison } = basketPlan(list, market);
   const status = market.discovery?.status ?? market.status;
+  const { groceryPrices, storeDiscovery, shoppingHandoff } = market.availability ?? {};
   return heading('BasketScout', 'Compare verified local grocery offers and see what your basket would cost.',
     btn('Search a product', 'product-search','primary') + btn('Add single item', 'grocery-add') + link('Review grocery list', 'grocery'))
+    + (groceryPrices === false ? underConstruction('Live grocery prices', 'You can still make, share and print your grocery list.') : '')
     + '<div class="overview"><div class="stack"><section class="panel"><div class="section-head"><div><h2>Price your basket</h2><p class="muted">'
     + (data?.search ? html(data.context?.label ?? ('Product search · ' + remaining[0].name)) : remaining.length + ' unchecked grocery items') + '</p></div>' + btn(market.pricing ? 'Checking retailers…' : 'Find live prices', 'prices', 'primary',
       market.pricing || !list.some(item=>!market.checked[item.id]) ? 'disabled' : '') + '</div>'
@@ -191,12 +195,14 @@ export function basket(list, market) {
     + ' · ' + state.radius + ' miles</p><div class="actions results">' + btn('Change location', 'location', 'small')
     + btn(market.discovering ? 'Finding stores…' : 'Find nearby stores', 'discover', 'small soft', market.discovering ? 'disabled' : '')
     + btn('Trip settings', 'optimizer', 'small quiet') + link('Warehouse comparison','warehouse','small') + '</div>'
+    + (storeDiscovery === false ? underConstruction('Nearby store lookup', 'ZIP and trip settings can still be saved.') : '')
     + (market.discovery ? localStores(market.discovery) : '') + '</section><section class="panel"><h2>Retailer connections</h2><ul class="row-list">'
     + Object.entries(status).map(([name, value]) => '<li class="list-row"><span class="detail"><strong>' + html(name)
       + '</strong><span class="muted micro"> · ' + html(value) + '</span></span></li>').join('')
     + '</ul><div class="actions">' + link('Integration dashboard', 'integrations', 'small')
     + (status.Instacart === 'Shopping handoff enabled' ? btn('Send list to Instacart', 'instacart', 'small soft', !remaining.length ? 'disabled' : '') : '')
     + '</div>'
+    + (shoppingHandoff === false ? underConstruction('Instacart shopping handoff', 'Use Share on your grocery list to take it with you.') : '')
     + (market.instacart ? '<p class="results"><a class="text-link" href="' + html(market.instacart) + '" target="_blank" rel="noopener">Open your Instacart list →</a></p>' : '')
     + '</section></aside></div>';
 }
@@ -255,7 +261,8 @@ export function integrations(retailers, error) {
     btn('Refresh dashboard', 'refresh-integrations', 'primary') + link('Back to BasketScout', 'basket'))
     + (error ? '<p class="info warn">' + html(error) + '</p>' : !retailers ? '<p class="info">Loading retailer status…</p>'
       : '<div class="recipe-grid">' + retailers.map(retailer => '<article class="recipe-card"><div class="strip"><h3>' + html(retailer.name)
-        + '</h3><span class="pill ' + (retailer.enabled ? '' : 'warn') + '">' + html(retailer.authorization) + '</span></div>'
+        + '</h3><span class="pill ' + (retailer.enabled ? '' : 'warn') + '">' + html(retailer.enabled ? retailer.authorization : 'Under construction') + '</span></div>'
+        + (!retailer.enabled ? '<p class="micro muted">' + html(retailer.authorization) + '</p>' : '')
         + '<dl class="facts"><dt>Credentials</dt><dd>' + html(retailer.credentials) + '</dd><dt>Health</dt><dd>' + html(retailer.health)
         + '</dd><dt>Last successful retrieval</dt><dd>' + html(status(retailer.lastSuccess)) + '</dd><dt>Last check</dt><dd>'
         + html(status(retailer.lastChecked)) + '</dd><dt>Capabilities</dt><dd>' + html(retailer.capabilities.join(', ') || 'Awaiting approved contract')

@@ -1,4 +1,4 @@
-import { html, btn, usd, attr, link } from './views.mjs';
+import { html, btn, usd, attr, link, underConstruction } from './views.mjs';
 import { currentQuote, orderTotal, compareCookAndOrder } from './cook-order.mjs';
 
 const stamp=value=>html(new Date(value).toLocaleString());
@@ -26,10 +26,15 @@ export function cookOrOrder({status,offers,result,cook,comparison,error,zip,favo
   const freshQuotes=freshDiningQuotes(result);
   const restaurants=offers?.restaurants.filter(row=>currentQuote(row))??[];
   const dining=compareCookAndOrder(cook,freshQuotes);
+  const connections = status?.providers ?? [];
+  const liveUnavailable = connections.length > 0 && !connections.some(row => row.enabled);
   return '<div class="page-head"><div><h1>Cook or Order</h1><p class="muted">Compare the cost of cooking at home with nearby pickup and delivery.</p></div>'
     +'<div class="actions">'+btn(busy?'Checking restaurants…':'Find restaurants','dining-search','primary',busy?'disabled':'')
     +btn('Price a home recipe','cook-price')+(canEdit?btn('Plan a restaurant meal','restaurant-plan'):'')+'</div></div>'
     +(error?'<p class="info warn">'+html(error)+'</p>':'')
+    +(liveUnavailable ? underConstruction('Live restaurant search and checkout', 'You can compare your own prices, plan meals and record orders.')
+      : connections.length && !connections.some(row => row.enabled && row.checkout)
+        ? underConstruction('Restaurant checkout', 'You can review available quotes and plan meals.') : '')
     +manualComparison(comparison, canEdit)
     +'<div class="budget-grid"><section class="panel"><h2>Cook at home</h2>'
     +(cook?'<p><strong>'+html(cook.name)+'</strong> · '+cook.servings+' servings</p><p class="micro muted">'

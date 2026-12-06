@@ -71,9 +71,9 @@ function render() {
     pantry: () => view.pantry(extraView.pantryDetails()),
     basket: () => view.basket(list, { ...market, checked: week.checked, targetBudget: week.targetBudget }),
     budget: () => view.budget(state.receipts, ledger(state.receipts, state.budgets, receiptDay), receiptDay),
-    savings: () => extraView.savings(promotionData, promotionsError, watched),
+    savings: () => extraView.savings(promotionData, promotionsError, watched, market.availability),
     safety: () => extraView.safety(recallData, recallError, recallQuery, labels),
-    warehouse: () => extraView.warehouse(warehouseOffers(), state.bulkSettings), 'cook-order':cookView,
+    warehouse: () => extraView.warehouse(warehouseOffers(), state.bulkSettings, market.availability), 'cook-order':cookView,
     integrations: () => view.integrations(integrationData, integrationsError),
   };
   $('#account-button').textContent = account.email ? 'My account' : 'Account';
@@ -765,7 +765,10 @@ async function acceptImage(input) {
 }
 function recipeImport() {
   dialog('Import a recipe', '<div class="actions">'
-    + btn('Paste recipe text','recipe-paste','primary') + btn('Read a photo','recipe-photo') + btn('Import approved link','recipe-link') + '</div>');
+    + btn('Paste recipe text','recipe-paste','primary') + btn('Read a photo','recipe-photo')
+    + (market.availability?.recipeLinks === false ? '' : btn('Import approved link','recipe-link')) + '</div>'
+    + (market.availability?.recipeLinks === false
+      ? view.underConstruction('Recipe link import', 'You can paste recipe text or read a photo.') : ''));
 }
 function useRecipeLink() {
   editor('Import a recipe link', field('Approved recipe URL','url','','type="url" required maxlength="1800"'), 'Review recipe', async data => {
@@ -1418,9 +1421,10 @@ function loadDestination() {
 }
 function updateStatus() {
   if (!canExplore()) return;
-  api('status').then(status => {
+  api('status').then(({ availability, ...status }) => {
     market.status = status;
-    if (route() === 'basket') render();
+    market.availability = availability;
+    if (['basket', 'savings', 'warehouse'].includes(route())) render();
   }).catch(() => {
     market.status = { Retailers: 'Connection status unavailable' };
     if (route() === 'basket') render();
