@@ -99,6 +99,8 @@ function loadAccount(actor) {
 }
 export function accountInfo(current) {
   return current ? { email: current.email, version: current.version, role: current.role,
+    publisher: current.role === 'owner' && Boolean(process.env.MARKET_PUBLISHER_EMAIL)
+      && current.email.toLowerCase() === process.env.MARKET_PUBLISHER_EMAIL.toLowerCase(),
     household: current.household ? JSON.parse(current.household) : null, privateMode, guestAccess, defaults }
     : { email: null, privateMode, guestAccess, ...(privateMode ? {} : { defaults }) };
 }

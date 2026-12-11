@@ -16,6 +16,13 @@ a{color:inherit} button,input,select,textarea{font:inherit;color:inherit} button
 .logo i{height:20px;width:1.5px;background:currentColor;transform:rotate(27deg);border-radius:2px}
 .logo::before,.logo::after{content:'';position:absolute;background:currentColor;width:10px;height:6px;border-radius:10px 0;top:10px;left:20px;transform:rotate(-25deg)}
 .logo::after{top:15px;left:11px;transform:rotate(74deg)}
+.market-page{min-height:65vh;padding-block:35px 65px}.market-page h1{font-size:clamp(2rem,4vw,3.5rem)}
+.market-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(245px,1fr));gap:18px;margin-top:22px}
+.market-card{display:flex;flex-direction:column;align-items:start;gap:7px}.market-card h2{font-size:1.35rem;line-height:1.25}
+.market-card p{margin:0}.market-card .btn{margin-top:auto}.market-detail{max-width:740px;margin:auto}
+.market-price{font-size:1.25rem;font-weight:800}.market-categories{display:flex;flex-wrap:wrap;gap:7px}
+.market-header nav a{white-space:normal;text-align:center}.market-header .top-inner{flex-wrap:wrap}
+@media(max-width:540px){.market-header nav{grid-template-columns:repeat(3,minmax(0,1fr));width:100%}.market-header nav a{font-size:.76rem}}
 nav{display:flex;gap:clamp(8px,1.5vw,25px);align-items:center}
 nav a{font-size:.91rem;font-weight:600;white-space:nowrap;text-decoration:none;padding:10px 2px 8px;border-bottom:2px solid transparent;color:var(--muted)}
 nav a[aria-current=page]{border-color:var(--rose);color:var(--pine)}

@@ -1,0 +1,12 @@
+{
+  "partners": {
+    "53950": {"name": "Waterdrop Filter", "enabled": false, "status": "unverified", "checkedAt": null,
+      "productSearchApproved": false, "scopes": [], "queries": {"Kitchen": ["water filter"]}},
+    "54233": {"name": "Keeper Security", "enabled": false, "status": "unverified", "checkedAt": null,
+      "productSearchApproved": false, "scopes": [], "queries": {"Household services": ["password manager"]}},
+    "54014": {"name": "Taobao", "enabled": false, "status": "unverified", "checkedAt": null,
+      "productSearchApproved": false, "scopes": [], "queries": {"Family essentials": ["home"]}},
+    "47453": {"name": "Dreame", "enabled": false, "status": "pending", "checkedAt": null,
+      "productSearchApproved": false, "scopes": [], "queries": {"Appliances": ["vacuum"]}}
+  }
+}

@@ -11,6 +11,7 @@ import { accountInfo, authenticate, guestAccess, logout, privateMode, session, u
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
+import { marketplacePage, outbound, revenue, revenuePage, sitemap } from './affiliate.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -156,6 +157,11 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         throw new HttpError(403, 'Cross-origin requests are unavailable.');
       }
       const user = session(req);
+      if (req.method === 'GET' && url.pathname === '/api/owner/revenue') {
+        const data = revenue(user);
+        if (!data) throw new HttpError(403, 'Publisher access required.');
+        return reply(res, 200, data);
+      }
       if (req.method === 'GET' && url.pathname === '/api/account') {
         if (user && url.searchParams.get('ifVersion') === String(user.version) && url.searchParams.get('role') === user.role) {
           return reply(res, 200, { email: user.email, role: user.role, version: user.version, unchanged: true });
@@ -292,6 +298,37 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         return reply(res, 200, { link });
       }
       throw new HttpError(404, 'This API route does not exist.');
+    }
+    if (['GET','HEAD'].includes(req.method)) {
+      let page;
+      if (url.pathname === '/marketplace') page = marketplacePage('marketplace');
+      else if (url.pathname === '/deals') page = marketplacePage('deals');
+      else if (url.pathname === '/marketplace/privacy') page = marketplacePage('privacy');
+      else if (url.pathname === '/privacy') page = marketplacePage('site-privacy');
+      else if (url.pathname === '/terms') page = marketplacePage('terms');
+      else if (url.pathname === '/delete-account') page = marketplacePage('delete');
+      else if (/^\/product\/[a-z0-9-]{2,100}$/.test(url.pathname)) page = marketplacePage('product', url.pathname.slice(9));
+      else if (url.pathname === '/owner/revenue') page = revenuePage(session(req));
+      if (url.pathname === '/owner/revenue' && !page) throw new HttpError(403, 'Publisher access required.');
+      if (page) {
+        res.writeHead(200, {'Content-Type':'text/html; charset=utf-8', 'Cache-Control': 'no-store'});
+        return res.end(req.method === 'HEAD' ? undefined : page);
+      }
+      if (url.pathname === '/sitemap.xml') {
+        const xml = sitemap(expectedOrigin || 'https://mariselasmarket.com');
+        res.writeHead(200, {'Content-Type':'application/xml; charset=utf-8', 'Cache-Control':'no-cache'});
+        return res.end(req.method === 'HEAD' ? undefined : xml);
+      }
+      if (url.pathname === '/robots.txt') {
+        res.writeHead(200, {'Content-Type':'text/plain; charset=utf-8', 'Cache-Control':'no-cache'});
+        return res.end(req.method === 'HEAD' ? undefined : 'User-agent: *\nDisallow: /owner/\nDisallow: /api/\nDisallow: /out/\nSitemap: https://mariselasmarket.com/sitemap.xml\n');
+      }
+      if (/^\/out\/[a-z0-9-]{2,100}$/.test(url.pathname)) {
+        const link = outbound(url.pathname.slice(5), url.searchParams.get('count') === '1');
+        if (!link) throw new HttpError(404, 'Product unavailable.');
+        res.writeHead(303, {Location: link, 'Cache-Control':'no-store', 'Referrer-Policy':'no-referrer'});
+        return res.end();
+      }
     }
     const library = libs.get(url.pathname);
     const asset = library ?? assets.get(url.pathname);

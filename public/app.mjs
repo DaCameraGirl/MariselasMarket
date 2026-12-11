@@ -202,6 +202,7 @@ function openAccount() {
   dialog('My account', '<p>' + html(account.email) + '</p><div class="actions results">'
     + btn('Household profile', 'household', 'small') + btn('Sign out', 'signout', 'small')
     + btn('Family sharing', 'family', 'small') + btn('Export my data', 'export-account', 'small')
+    + (account.publisher ? '<a class="btn small" href="/owner/revenue">Publisher revenue</a>' : '')
     + btn('Save offline copy', 'offline-save', 'small') + btn('Delete my account', 'delete-account', 'small danger')
     + (account.role === 'owner' && !account.household && hasGuestData() && account.version === 0 && !pendingSave && !syncing
       ? btn('Import local household', 'import-guest', 'small') : '') + '</div>');

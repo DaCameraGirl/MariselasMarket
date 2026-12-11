@@ -1,12 +1,16 @@
 .env
 node_modules/
 dist/
+artifacts/
 data/geonames-us.zip
 data/walmart-catalog.sqlite*
 *.log
 data/market.sqlite*
 retailer-approvals.json
 restaurant-approvals.json
+affiliate-config.json
+data/affiliate-catalog.json
+data/affiliate-report.json
 
 # Local Netlify folder
 .netlify

@@ -57,6 +57,10 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS provider_health (
     id TEXT PRIMARY KEY, health TEXT NOT NULL, checked TEXT NOT NULL, success TEXT
   );
+  CREATE TABLE IF NOT EXISTS affiliate_clicks (
+    product TEXT NOT NULL, day TEXT NOT NULL, clicks INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY(product,day)
+  );
   `);
   return db;
 }
