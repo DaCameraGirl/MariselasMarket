@@ -8,16 +8,16 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 import secrets
 import subprocess
 from html import escape
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
 
 
-SSH_KEY = Path.home() / ".ssh" / "cheetahlab_imac"
-SSH_HOST = "angelanelson@192.168.12.179"
+SSH_KEY = Path(os.environ.get("MARKET_CLOUD_SSH_KEY", str(Path.home() / ".ssh" / "cheetahlab_imac")))
+SSH_HOST = os.environ.get("MARKET_CLOUD_SSH_HOST", "")
 DESTINATION = "/home/cheetahcloud/config/mariselas-retailer-credentials.json"
 FIELDS = ("walmart_consumer_id", "walmart_key_version", "kroger_client_id", "kroger_client_secret")
 
@@ -35,6 +35,8 @@ def validate(payload: dict) -> dict:
 
 
 def ssh(args: list[str], *, data: bytes | None = None) -> None:
+    if not SSH_HOST:
+        raise RuntimeError("Set MARKET_CLOUD_SSH_HOST for the CheetahCloud gateway.")
     result = subprocess.run(
         ["ssh", "-i", str(SSH_KEY), "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
          SSH_HOST, "~/.local/bin/limactl shell cheetah sudo -u cheetahcloud -H " + " ".join(args)],
@@ -91,11 +93,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self.path != "/save" or Handler.used:
             return self.respond(404, "Unavailable", "text/plain")
-        origin = self.headers.get("Origin")
-        parsed_origin = urlsplit(origin) if origin else None
-        if parsed_origin and (parsed_origin.scheme != "http" or parsed_origin.hostname not in ("127.0.0.1", "localhost")
-                or parsed_origin.port != self.server.server_address[1]):
-            return self.respond(403, "Wrong origin", "text/plain")
+        if self.headers.get("Host") not in (f"127.0.0.1:{self.server.server_address[1]}",
+                f"localhost:{self.server.server_address[1]}"):
+            return self.respond(403, "Wrong local address", "text/plain")
         length = int(self.headers.get("Content-Length", "0"))
         if length < 1 or length > 4096 or self.headers.get("Content-Type", "").split(";")[0] != "application/x-www-form-urlencoded":
             return self.respond(400, "Invalid form", "text/plain")
@@ -114,7 +114,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    import os
     with HTTPServer(("127.0.0.1", int(os.environ.get("MARKET_CREDENTIAL_PORT", "0"))), Handler) as server:
         print(f"http://127.0.0.1:{server.server_port}/", flush=True)
         server.serve_forever()

@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -15,23 +16,33 @@ SPEC.loader.exec_module(entry)
 
 
 class CredentialEntryTests(unittest.TestCase):
-    def test_same_origin_form_reaches_nonce_check(self):
+    def test_local_browser_form_submits_and_foreign_post_fails(self):
         server = entry.HTTPServer(("127.0.0.1", 0), entry.Handler)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             url = f"http://127.0.0.1:{server.server_address[1]}/save"
-            request = Request(url, data=b"nonce=wrong", headers={"Origin": url.removesuffix("/save"),
+            request = Request(url, data=b"nonce=wrong", headers={"Origin": "null",
                 "Content-Type": "application/x-www-form-urlencoded"})
             with self.assertRaises(HTTPError) as result:
                 urlopen(request)
             self.assertEqual(result.exception.read(), b"Invalid form")
-            request = Request(url, data=b"nonce=wrong", headers={"Origin": "https://other.example",
+            request = Request(url, data=b"nonce=wrong", headers={"Host": "other.example",
                 "Content-Type": "application/x-www-form-urlencoded"})
             with self.assertRaises(HTTPError) as result:
                 urlopen(request)
-            self.assertEqual(result.exception.read(), b"Wrong origin")
+            self.assertEqual(result.exception.read(), b"Wrong local address")
+            values = {"walmart_consumer_id": "synthetic-consumer", "walmart_key_version": "1",
+                "kroger_client_id": "synthetic-client", "kroger_client_secret": "synthetic-secret",
+                "nonce": entry.Handler.nonce}
+            request = Request(url, data=urlencode(values).encode(), headers={"Origin": "null",
+                "Content-Type": "application/x-www-form-urlencoded"})
+            with patch.object(entry, "store") as store:
+                with urlopen(request) as response:
+                    self.assertIn(b"Saved on CheetahCloud", response.read())
+                store.assert_called_once()
         finally:
+            entry.Handler.used = False
             server.shutdown()
             server.server_close()
             thread.join()

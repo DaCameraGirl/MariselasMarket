@@ -22,6 +22,10 @@ test('Kroger public lookup and shopper cart use separate OAuth grants and protec
         assert.equal(init.body.get('scope'), 'product.compact');
         return Response.json({ access_token: 'app-token-123', expires_in: 3600 });
       }
+      if (init.body.get('grant_type') === 'refresh_token') {
+        assert.equal(init.body.get('refresh_token'), 'refresh-token-123');
+        return Response.json({ access_token: 'shopper-token-refreshed', refresh_token: 'refresh-token-123', expires_in: 3600 });
+      }
       assert.equal(init.body.get('grant_type'), 'authorization_code');
       assert.equal(init.body.get('redirect_uri'), 'https://market.example.test/api/kroger/oauth/callback');
       assert.equal(createHash('sha256').update(init.body.get('code_verifier')).digest('base64url'), authorize.searchParams.get('code_challenge'));
@@ -40,7 +44,7 @@ test('Kroger public lookup and shopper cart use separate OAuth grants and protec
         items: [{ itemId: '0001111040101', size: '1 gal', price: { regular: 4.29 } }] }] });
     }
     if (target.pathname.endsWith('/cart/add')) {
-      assert.equal(init.headers.authorization, 'Bearer shopper-token-123');
+      assert.match(init.headers.authorization, /^Bearer shopper-token-(123|refreshed)$/);
       assert.equal(init.method, 'PUT');
       assert.deepEqual(JSON.parse(init.body), { items: [{ upc: '0001111040101', quantity: 1, modality: 'PICKUP' }] });
       return new Response(null, { status: 204 });
@@ -65,6 +69,9 @@ test('Kroger public lookup and shopper cart use separate OAuth grants and protec
   await assert.rejects(kroger.completeKrogerLink(actor, authorize.searchParams.get('state'), 'code'), /expired/);
   const items = [{ upc: '0001111040101', quantity: 1, modality: 'PICKUP' }];
   await assert.rejects(kroger.addToKrogerCart(actor, items, false), /Confirm/);
+  assert.deepEqual(await kroger.addToKrogerCart(actor, items, true), { added: 1 });
+  db.prepare('UPDATE kroger_links SET expires=0 WHERE member=?').run(actor.id);
+  assert.equal(kroger.krogerLinked(actor), true);
   assert.deepEqual(await kroger.addToKrogerCart(actor, items, true), { added: 1 });
   kroger.unlinkKroger(actor);
   assert.equal(kroger.krogerLinked(actor), false);

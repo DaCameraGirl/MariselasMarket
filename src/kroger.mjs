@@ -125,7 +125,26 @@ export async function completeKrogerLink(actor, state, code) {
 
 export function krogerLinked(actor) {
   if (!actor || !cartReady) return false;
-  return Boolean(db.prepare('SELECT 1 FROM kroger_links WHERE member=? AND expires>?').get(actor.id, Date.now()));
+  return Boolean(db.prepare('SELECT 1 FROM kroger_links WHERE member=? AND (expires>? OR refresh IS NOT NULL)')
+    .get(actor.id, Date.now()));
+}
+
+async function shopperToken(actor) {
+  const row = db.prepare('SELECT token,refresh,expires FROM kroger_links WHERE member=?').get(actor.id);
+  if (!row) throw fault(401, 'Link your Kroger account first.');
+  if (row.expires > Date.now() + 30_000) return decrypt(row.token, actor.id);
+  if (!row.refresh) throw fault(401, 'Reconnect your Kroger cart.');
+  const result = await krogerRequest('/connect/oauth2/token', { method: 'POST',
+    form: { grant_type: 'refresh_token', refresh_token: decrypt(row.refresh, actor.id) } });
+  if (typeof result?.access_token !== 'string' || result.access_token.length < 8 || result.access_token.length > 6000
+    || !Number.isFinite(result.expires_in) || result.expires_in <= 0) {
+    throw fault(502, 'Kroger returned an invalid refreshed token.');
+  }
+  db.prepare('UPDATE kroger_links SET token=?,refresh=?,expires=? WHERE member=?')
+    .run(encrypt(result.access_token, actor.id), result.refresh_token
+      ? encrypt(result.refresh_token, actor.id) : row.refresh,
+    Date.now() + Math.min(result.expires_in, 24 * 60 * 60) * 1000, actor.id);
+  return result.access_token;
 }
 
 export async function addToKrogerCart(actor, items, confirmed) {
@@ -135,8 +154,7 @@ export async function addToKrogerCart(actor, items, confirmed) {
       && item.quantity >= 1 && item.quantity <= 99 && ['PICKUP', 'DELIVERY'].includes(item.modality))) {
     throw fault(400, 'Confirm the exact UPCs, quantities and fulfillment before adding to Kroger cart.');
   }
-  const row = db.prepare('SELECT token FROM kroger_links WHERE member=? AND expires>?').get(actor.id, Date.now());
-  await krogerRequest('/cart/add', { method: 'PUT', token: decrypt(row.token, actor.id), body: { items } });
+  await krogerRequest('/cart/add', { method: 'PUT', token: await shopperToken(actor), body: { items } });
   return { added: items.length };
 }
 
