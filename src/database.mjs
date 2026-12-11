@@ -41,6 +41,14 @@ export function openDatabase(path) {
     member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, provider TEXT NOT NULL,
     token TEXT NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(member,provider)
   );
+  CREATE TABLE IF NOT EXISTS kroger_oauth (
+    hash TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    verifier TEXT NOT NULL, expires INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS kroger_links (
+    member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    token TEXT NOT NULL, refresh TEXT, expires INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS price_observations (
     retailer TEXT NOT NULL, sku TEXT NOT NULL, store TEXT NOT NULL, zip TEXT NOT NULL, method TEXT NOT NULL,
     cents INTEGER NOT NULL, captured TEXT NOT NULL, PRIMARY KEY(retailer,sku,store,zip,method,captured)

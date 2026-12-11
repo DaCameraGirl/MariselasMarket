@@ -5,6 +5,8 @@ import { getRecalls } from './recalls.mjs';
 import { importRecipeLink, recipeLinksAvailable } from './recipe-import.mjs';
 import { discoverDining, quoteDining, restaurantStatus, releaseCheckout, cuisines } from './restaurants.mjs';
 import { startRestaurantLink, completeRestaurantLink, restaurantAccountLinks, unlinkRestaurant } from './restaurant-oauth.mjs';
+import { krogerStatus, krogerStores, krogerProducts, startKrogerLink, completeKrogerLink,
+  krogerLinked, addToKrogerCart, unlinkKroger } from './kroger.mjs';
 import { accountInfo, authenticate, guestAccess, logout, privateMode, session, updateAccount,
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
@@ -139,6 +141,11 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
   try {
     const url = new URL(req.url, 'http://local.invalid');
     if (url.pathname.startsWith('/api/')) {
+      if (req.method === 'GET' && url.pathname === '/api/kroger/oauth/callback') {
+        await completeKrogerLink(session(req), url.searchParams.get('state'), url.searchParams.get('code'));
+        res.writeHead(303, { Location: '/#basket', 'Cache-Control': 'no-store' });
+        return res.end();
+      }
       const oauth = url.pathname.match(/^\/api\/restaurants\/oauth\/([a-z]+)$/);
       if (req.method==='GET' && oauth) {
         await completeRestaurantLink(session(req),oauth[1],url.searchParams.get('state'),url.searchParams.get('code'));
@@ -184,6 +191,33 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         }
       }
       if (!guestAccess && !user) throw new HttpError(401, 'Sign in for private review.');
+      if (url.pathname.startsWith('/api/kroger/')) {
+        if (req.method === 'GET' && url.pathname === '/api/kroger/status') {
+          return reply(res, 200, { ...krogerStatus(), linked: krogerLinked(user) });
+        }
+        if (req.method === 'GET' && url.pathname === '/api/kroger/stores') {
+          const zip = url.searchParams.get('zip');
+          if (!zip || !findZip(zip)) throw new HttpError(400, 'Choose a recognized U.S. ZIP code.');
+          return reply(res, 200, { stores: await withProviderLimit(req, () => krogerStores(zip)) });
+        }
+        if (req.method === 'GET' && url.pathname === '/api/kroger/products') {
+          return reply(res, 200, { products: await withProviderLimit(req, () =>
+            krogerProducts(url.searchParams.get('term'), url.searchParams.get('locationId'))) });
+        }
+        if (!user) throw new HttpError(401, 'Sign in before linking a Kroger cart.');
+        if (req.method === 'POST' && url.pathname === '/api/kroger/link') {
+          await readJson(req, 1000);
+          return reply(res, 200, startKrogerLink(user));
+        }
+        if (req.method === 'POST' && url.pathname === '/api/kroger/unlink') {
+          await readJson(req, 1000);
+          return reply(res, 200, unlinkKroger(user));
+        }
+        if (req.method === 'POST' && url.pathname === '/api/kroger/cart') {
+          const body = await readJson(req, 8000);
+          return reply(res, 200, await withProviderLimit(req, () => addToKrogerCart(user, body.items, body.confirmed)));
+        }
+      }
       if (url.pathname.startsWith('/api/restaurants/')) {
         const action=url.pathname.split('/').at(-1);
         if (req.method==='GET' && action==='status') return reply(res,200,{providers:restaurantStatus(), linked:restaurantAccountLinks(user)});

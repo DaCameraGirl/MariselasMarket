@@ -19,6 +19,7 @@ const modal = $('#modal');
 const announcement = $('#notice');
 const routes = new Set(['home', 'planner', 'recipes', 'grocery', 'pantry', 'basket', 'budget', 'integrations', 'savings', 'safety', 'warehouse', 'cook-order']);
 const dining = { status:null, offers:null, result:null, cook:null, busy:false, error:'' };
+const kroger = { status:null, stores:[], storeId:'', products:[], term:'', error:'' };
 let promotionData = null, promotionsError = '', watched = null, recallData = null, recallError = '', recallQuery = '', labels = [];
 let menuDraftQuote = null;
 let family = [], syncingChecklist = false, refreshingAccount = false;
@@ -69,7 +70,7 @@ function render() {
     recipes: () => view.recipePage(recipeFilter, favoritesOnly),
     grocery: () => view.grocery(weekKey, week, list, account),
     pantry: () => view.pantry(extraView.pantryDetails()),
-    basket: () => view.basket(list, { ...market, checked: week.checked, targetBudget: week.targetBudget }),
+    basket: () => view.basket(list, { ...market, checked: week.checked, targetBudget: week.targetBudget }) + krogerPanel(),
     budget: () => view.budget(state.receipts, ledger(state.receipts, state.budgets, receiptDay), receiptDay),
     savings: () => extraView.savings(promotionData, promotionsError, watched, market.availability),
     safety: () => extraView.safety(recallData, recallError, recallQuery, labels),
@@ -456,6 +457,7 @@ async function api(path, data) {
 }
 function setPlace(place, radius) {
   Object.assign(dining,{offers:null,result:null,cook:null,error:''});
+  Object.assign(kroger,{stores:[],storeId:'',products:[],term:'',error:''});
   promotionData = null;
   watched = null;
   state.location = { city: place.city, state: place.state, zip: place.zip };
@@ -942,6 +944,82 @@ function arbitrarySearch() {
     modal.close(); await price([item]);
   });
 }
+function krogerPanel() {
+  if (!kroger.status?.configured) return '';
+  const selected = kroger.stores.find(store => store.id === kroger.storeId);
+  return '<section class="panel"><div class="section-head"><div><h2>Shop at Kroger</h2>'
+    + '<p class="muted micro">Kroger-only store prices. These results are separate from BasketScout comparisons and are not saved as price history.</p></div></div>'
+    + '<div class="actions">' + btn(selected ? 'Change Kroger store' : 'Find Kroger store', 'kroger-stores', 'small')
+    + (selected ? btn('Search Kroger products', 'kroger-search', 'small soft') : '')
+    + (kroger.status.cartReady && account.email ? (kroger.status.linked
+      ? btn('Unlink Kroger cart', 'kroger-unlink', 'small quiet')
+      : btn('Link my Kroger cart', 'kroger-link', 'small soft')) : '') + '</div>'
+    + (selected ? '<p class="micro">Selected store: ' + html(selected.name + ' · ' + selected.address) + '</p>' : '')
+    + (kroger.error ? '<p class="info warn">' + html(kroger.error) + '</p>' : '')
+    + (kroger.products.length ? '<ul class="row-list">' + kroger.products.map(product => {
+      const item = product.items.find(row => Number.isFinite(row.promo) && row.promo > 0)
+        ?? product.items.find(row => Number.isFinite(row.regular) && row.regular > 0);
+      const amount = item?.promo || item?.regular;
+      return '<li class="list-row"><div class="detail"><strong>' + html(product.name) + '</strong>'
+        + '<div class="micro muted">' + html([product.brand, item?.size, product.upc].filter(Boolean).join(' · ')) + '</div>'
+        + '<div class="micro muted">' + html(amount ? 'Kroger API price · ' + view.usd(Math.round(amount * 100))
+          + ' · checked ' + new Date(product.retrievedAt).toLocaleString() : 'No store price returned') + '</div></div>'
+        + (kroger.status.linked && product.upc ? btn('Add to Kroger cart', 'kroger-cart', 'small soft', attr('id', product.productId)) : '')
+        + '</li>';
+    }).join('') + '</ul>' : '') + '</section>';
+}
+async function loadKroger() {
+  try { kroger.status = await api('kroger/status'); }
+  catch { kroger.status = null; }
+  if (route() === 'basket') render();
+}
+function findKrogerStores() {
+  editor('Find a Kroger store', field('ZIP code', 'zip', state.location?.zip ?? '',
+    'required pattern="[0-9]{5}" inputmode="numeric" maxlength="5"'), 'Find stores', async data => {
+    const result = await api('kroger/stores?' + new URLSearchParams({ zip: data.get('zip') }));
+    kroger.stores = result.stores;
+    kroger.storeId = '';
+    kroger.products = [];
+    modal.close();
+    dialog('Choose a Kroger store', kroger.stores.length ? '<ul class="row-list">' + kroger.stores.map(store =>
+      '<li class="list-row"><div class="detail"><strong>' + html(store.name) + '</strong><br>'
+      + '<span class="micro muted">' + html(store.address) + '</span></div>'
+      + btn('Use store', 'kroger-store', 'small', attr('id', store.id)) + '</li>').join('') + '</ul>'
+      : '<p>No Kroger stores were returned for this ZIP.</p>');
+  });
+}
+function searchKroger() {
+  if (!kroger.storeId) return findKrogerStores();
+  editor('Search this Kroger store', field('Product', 'term', kroger.term, 'required maxlength="100"'),
+    'Search Kroger', async data => {
+      const term = tidy(data.get('term'));
+      const result = await api('kroger/products?' + new URLSearchParams({ term, locationId: kroger.storeId }));
+      kroger.term = term;
+      kroger.products = result.products;
+      modal.close();
+      render();
+      if (!kroger.products.length) report('No Kroger products were returned for this store.');
+    });
+}
+async function linkKroger() {
+  if (!account.email) return openAccount();
+  const result = await api('kroger/link', {});
+  location.assign(result.url);
+}
+function addKrogerProduct(productId) {
+  const product = kroger.products.find(row => row.productId === productId);
+  if (!product?.upc || !kroger.status?.linked) throw new Error('Choose a linked Kroger product first.');
+  editor('Add to Kroger cart', '<p>This changes your Kroger cart. Review the exact product and quantity before continuing.</p>'
+    + '<p><strong>' + html(product.name) + '</strong><br>UPC ' + html(product.upc) + '</p>'
+    + field('Quantity', 'quantity', 1, 'required type="number" min="1" max="99"')
+    + select('Fulfillment', 'modality', ['PICKUP', 'DELIVERY'], 'PICKUP'),
+  'Add to Kroger cart', async data => {
+    await api('kroger/cart', { confirmed: true, items: [{ upc: product.upc,
+      quantity: Number(data.get('quantity')), modality: data.get('modality') }] });
+    modal.close();
+    report('Product added to your Kroger cart. Review your cart at Kroger before checkout.');
+  });
+}
 function websiteTheme() {
   editor('Appearance',select('Theme','theme',['system','light','dark'],theme),'Save appearance',data=>{
     theme=data.get('theme');document.documentElement.dataset.theme=theme;
@@ -1256,6 +1334,11 @@ function cookView() {
 }
 
 const handlers = {
+  'kroger-stores':findKrogerStores, 'kroger-store':data=>{kroger.storeId=data.id;modal.close();render();},
+  'kroger-search':searchKroger, 'kroger-link':linkKroger,
+  'kroger-unlink':()=>editor('Unlink Kroger cart','<p>Remove this Kroger cart connection?</p>',
+    'Unlink',async()=>{await api('kroger/unlink',{});modal.close();await loadKroger();}),
+  'kroger-cart':data=>addKrogerProduct(data.id),
   'share-app': shareApp, 'copy-app-link': copyAppLink,
   theme: websiteTheme, 'offline-save':()=>offlinePrompt(true), 'offline-open':()=>offlinePrompt(false),
   'offline-remove':()=>confirmAction('Remove the offline copy','Remove this encrypted copy from this device?','Remove copy',removeOffline),
@@ -1457,6 +1540,7 @@ window.addEventListener('hashchange', () => {
 function loadDestination() {
   if (!canExplore()) return;
   if (['integrations','basket'].includes(route())) loadIntegrations();
+  if (route()==='basket') loadKroger();
   if (route()==='safety') loadRecalls();
   if (route()==='savings'&&state.location) loadPromotions();
   if (route()==='cook-order') diningStatus();
