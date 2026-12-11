@@ -18,6 +18,10 @@ Keep the approval file and credentials in private, server-side configuration. Co
 
 ## Walmart access programs
 
+The separate Walmart I/O affiliate RSA probe is in `scripts/walmart_io_client.py`. Its private key is generated and retained on the CheetahCloud VM under the `cheetahcloud` service account at `/home/cheetahcloud/config/walmart-io-private.pem` (outside this repository, mode `600`). Do not copy it into this checkout. After Walmart issues the Consumer ID and key version and approves the intended affiliate use, set `WALMART_CONSUMER_ID` and `WALMART_KEY_VERSION` in the backend's private environment and run `python scripts/walmart_io_client.py signed-search --query milk` from a checkout on that backend. The request is RSA-SHA256 signed; it is a probe, not a BasketScout feed.
+
+`python scripts/walmart_io_client.py taxonomy` probes the OPD taxonomy endpoint using the separately issued OAuth client ID and secret. Walmart's OPD taxonomy, localized pricing and store APIs use OAuth, so the RSA key and affiliate Consumer ID alone do not grant them. Keep `WALMART_CLIENT_ID` and `WALMART_CLIENT_SECRET` in private backend configuration. Confirm Walmart's written permission for grocery search, location-specific price retrieval, retention and cross-retailer comparison before activating any app adapter. Neither probe changes the GitHub Pages site or publishes API responses.
+
 | Program | Onboarding and permission | Credentials |
 | --- | --- | --- |
 | Agent Gateway | Invitation-only program. Complete retailer onboarding and obtain explicit permission for the desired pricing, display and comparison use. Sam’s Club must be separately named when applicable. Confirm the approved API contract, usage scope, and storefronts with the program contact. | Walmart registration may issue Agent Credentials or Scoped Access Tokens. When the approved flow acts for a user, use the Agent Profile and its authorized customer/transaction scopes. Tokens are bounded to the Walmart-issued session and purpose. The approval file’s optional partner token belongs to an approved adapter endpoint. It is distinct from the Walmart-issued scoped token. |
