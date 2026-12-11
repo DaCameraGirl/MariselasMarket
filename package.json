@@ -12,6 +12,7 @@
     "test": "node --test",
     "test:browser": "node scripts/browser-check.mjs",
     "test:marketplace": "node scripts/marketplace-browser-check.mjs",
+    "capture:mobile": "node scripts/capture-mobile-screens.mjs",
     "invite": "node --env-file-if-exists=.env src/invite.mjs",
     "import:walmart": "node --env-file-if-exists=.env src/import-walmart.mjs"
   },
