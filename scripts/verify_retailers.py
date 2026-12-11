@@ -55,6 +55,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--credentials", type=Path,
         default=Path("/home/cheetahcloud/config/mariselas-retailer-credentials.json"))
+    parser.add_argument("--walmart-credentials", type=Path,
+        default=Path("/home/cheetahcloud/config/walmart-io-production-credentials.json"))
+    parser.add_argument("--walmart-key", type=Path,
+        default=Path("/home/cheetahcloud/config/walmart-io-production-private.pem"))
     parser.add_argument("--zip", default="45202")
     parser.add_argument("--term", default="milk")
     args = parser.parse_args()
@@ -67,8 +71,9 @@ def main() -> int:
         return 1
     failed = False
     try:
-        walmart = affiliate_search(args.term, config["walmart_consumer_id"], config["walmart_key_version"],
-            Path("/home/cheetahcloud/config/walmart-io-private.pem"))
+        walmart_config = json.loads(args.walmart_credentials.read_text(encoding="utf-8"))
+        walmart = affiliate_search(args.term, walmart_config["walmart_consumer_id"],
+            walmart_config["walmart_key_version"], args.walmart_key)
         print(json.dumps({"walmart": {"signed_search": "passed", "response_type": type(walmart).__name__,
             "localized_pricing": "requires separate OPD approval and OAuth credentials",
             "store_coverage": "requires separate OPD approval and OAuth credentials"}}))
