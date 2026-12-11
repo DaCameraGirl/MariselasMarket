@@ -1,5 +1,13 @@
 # Retailer connections
 
+## Operator price observations
+
+`scripts/product_price_tracker.py` is an optional, local Python tool for recording individual product-page observations from Walmart, Winn-Dixie, Publix, or Kroger when the operator has written permission for the particular use. It does not supply BasketScout quotes, store availability, checkout fees, or live price watches. A product page alone cannot establish those details, and the app's existing approval gates remain in place.
+
+Install its separate dependencies with `py -3.11 -m pip install -r scripts/price-tracker-requirements.txt`. Copy `scripts/price-tracker.example.json` to `price-tracker.json`, then fill in an exact product URL, store, service ZIP, fulfillment method, and CSS selector for each product. Set `authorized` to `true` and record the written permission reference only after approval covers collection and retention. Run `py -3.11 scripts/product_price_tracker.py`; successful checks append UTC timestamps, observed prices and source URLs to `data/price-history.csv`. Both the local configuration and CSV are Git-ignored. Schedule the command only if the permission allows monitoring. The tool checks `robots.txt`, limits requests, follows no redirects, and reports missing or ambiguous prices without recording them. It does not bypass sign-in or anti-bot controls.
+
+Winn-Dixie [retired its own online ordering site on October 1, 2026](https://www.winndixie.com/about/help-center) and routes shoppers to delivery partners, whose prices and terms vary. A Winn-Dixie partner page requires separate permission and a provider-specific integration; the generic tracker accepts only Winn-Dixie's own domain.
+
 Keep the approval file and credentials in private, server-side configuration. Copy `retailer-approvals.example.json` to `retailer-approvals.json` and point `MARKET_RETAILER_CONFIG` at it. The dashboard reports configuration presence, declared capabilities, last check and last successful retrieval. It never returns secret values or approval references. "Inquiry submitted" records the owner’s outreach. Recorded approvals are an operator attestation and need to match the retailer’s written terms.
 
 ## Walmart access programs

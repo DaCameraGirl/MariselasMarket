@@ -1,0 +1,16 @@
+{
+  "products": [
+    {
+      "retailer": "walmart",
+      "product_id": "replace-with-your-id",
+      "product_name": "Replace with the exact product name",
+      "store_id": "replace-with-store-id",
+      "zip": "45202",
+      "method": "Pickup",
+      "url": "https://www.walmart.com/ip/replace-me",
+      "price_selector": ".price",
+      "authorized": false,
+      "permission_reference": ""
+    }
+  ]
+}

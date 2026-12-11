@@ -10,3 +10,7 @@ restaurant-approvals.json
 
 # Local Netlify folder
 .netlify
+price-tracker.json
+data/price-history.csv
+__pycache__/
+*.pyc
