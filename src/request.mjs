@@ -11,7 +11,7 @@ import { accountInfo, authenticate, guestAccess, logout, privateMode, session, u
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
-import { marketplacePage, outbound, revenue, revenuePage, setPartnerEnabled, sitemap } from './affiliate.mjs';
+import { marketplacePage, outbound, recommendations, receivePostback, revenue, revenuePage, setPartnerEnabled, sitemap } from './affiliate.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -143,6 +143,12 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
   try {
     const url = new URL(req.url, 'http://local.invalid');
     if (url.pathname.startsWith('/api/')) {
+      const postback = req.method === 'GET' && url.pathname.match(/^\/api\/rakuten\/postback\/([a-f0-9]{64})$/);
+      if (postback) {
+        if (req.url.length > 3000 || !receivePostback(postback[1], url.searchParams)) throw new HttpError(404, 'Not found.');
+        res.writeHead(204, { 'Cache-Control': 'no-store' });
+        return res.end();
+      }
       if (req.method === 'GET' && url.pathname === '/api/kroger/oauth/callback') {
         await completeKrogerLink(session(req), url.searchParams.get('state'), url.searchParams.get('code'));
         res.writeHead(303, { Location: '/#basket', 'Cache-Control': 'no-store' });
@@ -158,6 +164,9 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         throw new HttpError(403, 'Cross-origin requests are unavailable.');
       }
       const user = session(req);
+      if (req.method === 'GET' && url.pathname === '/api/marketplace/recommendations') {
+        return reply(res, 200, {products:recommendations(url.searchParams.get('category'))});
+      }
       if (req.method === 'GET' && url.pathname === '/api/owner/revenue') {
         const data = revenue(user);
         if (!data) throw new HttpError(403, 'Publisher access required.');
@@ -308,13 +317,14 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
     }
     if (['GET','HEAD'].includes(req.method)) {
       let page;
-      if (url.pathname === '/marketplace') page = marketplacePage('marketplace');
+      if (url.pathname === '/marketplace') page = marketplacePage('marketplace', '', url.searchParams);
       else if (url.pathname === '/deals') page = marketplacePage('deals');
       else if (url.pathname === '/marketplace/privacy') page = marketplacePage('privacy');
       else if (url.pathname === '/privacy') page = marketplacePage('site-privacy');
       else if (url.pathname === '/terms') page = marketplacePage('terms');
       else if (url.pathname === '/delete-account') page = marketplacePage('delete');
       else if (/^\/product\/[a-z0-9-]{2,100}$/.test(url.pathname)) page = marketplacePage('product', url.pathname.slice(9));
+      else if (/^\/storefront\/[a-z0-9-]{2,80}$/.test(url.pathname)) page = marketplacePage('storefront', url.pathname.slice(12));
       else if (url.pathname === '/owner/revenue') page = revenuePage(session(req));
       if (url.pathname === '/owner/revenue' && !page) throw new HttpError(403, 'Publisher access required.');
       if (page) {

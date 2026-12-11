@@ -21,6 +21,11 @@ a{color:inherit} button,input,select,textarea{font:inherit;color:inherit} button
 .market-card{display:flex;flex-direction:column;align-items:start;gap:7px}.market-card h2{font-size:1.35rem;line-height:1.25}
 .market-card p{margin:0}.market-card .btn{margin-top:auto}.market-detail{max-width:740px;margin:auto}
 .market-price{font-size:1.25rem;font-weight:800}.market-categories{display:flex;flex-wrap:wrap;gap:7px}
+.market-search{display:grid;gap:7px;max-width:680px;margin:22px 0}.market-search label{font-weight:700}.market-search-row{display:flex;gap:8px}.market-search input{min-width:0;flex:1;border:1px solid #b7c7b8;border-radius:8px;background:var(--paper);padding:11px 13px;min-height:44px}
+.market-page .market-categories{margin-block:17px}.market-categories .pill{text-decoration:none;min-height:42px;display:inline-flex;align-items:center}.market-categories .pill[aria-current=page]{background:var(--pine);color:var(--paper)}
+.market-storefronts,.market-featured{margin-block:30px}.market-featured{padding:22px;border:1px solid var(--line);border-radius:12px;background:var(--paper)}.market-featured .section-head{align-items:center}.market-featured .section-head p{color:var(--muted);margin-top:5px}
+.contextual-market{margin-top:38px;padding-top:24px;border-top:1px solid var(--line)}.contextual-market .section-head p{color:var(--muted);margin-top:5px}.contextual-market .recipe-card{align-content:start}.contextual-market .recipe-card .btn{margin-top:auto}
+@media(max-width:540px){.market-search-row{flex-direction:column}.market-search-row .btn{width:100%}.market-featured{padding:17px}}
 .market-header nav a{white-space:normal;text-align:center}.market-header .top-inner{flex-wrap:wrap}
 @media(max-width:540px){.market-header nav{grid-template-columns:repeat(3,minmax(0,1fr));width:100%}.market-header nav a{font-size:.76rem}}
 nav{display:flex;gap:clamp(8px,1.5vw,25px);align-items:center}

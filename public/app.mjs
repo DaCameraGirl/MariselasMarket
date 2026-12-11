@@ -40,6 +40,7 @@ let installEvent = null;
 let weekKey = monday();
 let recipeFilter = '';
 let favoritesOnly = false;
+const recommendationCache = new Map();
 let timer;
 let marketEpoch = 0;
 let market = {
@@ -88,7 +89,8 @@ function render() {
   main.innerHTML = (syncError ? '<div class="info warn" role="status">' + html(syncError)
     + ' ' + btn('Retry save', 'sync', 'small quiet') + '</div>' : '') + (hasStorageIssue() ? '<p class="info warn">Browser storage is unavailable. Changes may be lost when this page closes.</p>' : '')
     + (account.email && ['viewer','shopper'].includes(account.role) ? '<p class="info micro">Household access: ' + html(account.role) + '</p>' : '')
-    + content[destination]();
+    + content[destination]() + (['recipes','grocery','pantry'].includes(destination) ? '<div id="contextual-market"></div>' : '');
+  if (['recipes','grocery','pantry'].includes(destination)) void showContextualProducts(destination);
   $('#header-location').textContent = state.location?.zip ?? 'Set location';
   $('#header-location').setAttribute('aria-label', state.location ? 'Change shopping location ' + state.location.zip : 'Set shopping location');
   for (const nav of document.querySelectorAll('[data-nav]')) {
@@ -99,6 +101,28 @@ function render() {
     planner: 'Meal planner', recipes: 'Recipes', grocery: 'Grocery list', pantry: 'Pantry', basket: 'BasketScout', budget: 'Budget', integrations: 'Retailer integrations',
     savings: 'Savings', safety: 'Food safety', warehouse: 'Warehouse clubs', 'cook-order':'Cook or Order',
   }[destination] + ' | ') + 'Marisela’s Market';
+}
+async function showContextualProducts(destination) {
+  const category = {recipes:'Kitchen',grocery:'Groceries',pantry:'Cleaning'}[destination];
+  const target = $('#contextual-market');
+  if (!category || !target) return;
+  let cached = recommendationCache.get(category);
+  if (!cached || Date.now() - cached.time > 60 * 60_000) {
+    try {
+      const response = await fetch('/api/marketplace/recommendations?category=' + encodeURIComponent(category));
+      if (!response.ok) return;
+      cached = {time:Date.now(), products:(await response.json()).products};
+      recommendationCache.set(category, cached);
+    } catch { return; }
+  }
+  if (route() !== destination || !target.isConnected || !Array.isArray(cached.products) || !cached.products.length) return;
+  target.innerHTML = '<section class="contextual-market" aria-label="Relevant marketplace products">'
+    + '<div class="section-head"><div><h2>From the Marketplace</h2><p>Relevant ' + html(category.toLowerCase())
+    + ' products from authorized partners.</p></div><a href="/marketplace?department=' + encodeURIComponent(category) + '">Browse ' + html(category) + '</a></div>'
+    + '<div class="recipe-grid results">' + cached.products.map(row => '<article class="recipe-card"><span class="eyebrow">Affiliate product</span>'
+      + '<h3>' + html(row.name) + '</h3><p>' + html(row.merchant) + '</p>'
+      + '<p class="micro">We may earn a commission if you buy through this link.</p><a class="btn" href="/product/'
+      + encodeURIComponent(row.slug) + '">View product</a></article>').join('') + '</div></section>';
 }
 function invalidatePrices() {
   marketEpoch++;

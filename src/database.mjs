@@ -64,6 +64,10 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS affiliate_partner_controls (
     mid TEXT PRIMARY KEY, disabled INTEGER NOT NULL CHECK (disabled IN (0,1))
   );
+  CREATE TABLE IF NOT EXISTS rakuten_postback_events (
+    event_hash TEXT PRIMARY KEY, event_state TEXT NOT NULL CHECK (event_state IN ('Y','N')),
+    received_at TEXT NOT NULL
+  );
   `);
   return db;
 }

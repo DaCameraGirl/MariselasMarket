@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly Marisela's Market partner status and catalog refresh
+
+[Timer]
+OnCalendar=hourly
+RandomizedDelaySec=5m
+Persistent=true
+Unit=mariselas-affiliate-sync.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,16 @@
+[Unit]
+Description=Stable local origin for Marisela's Market Cloudflare tunnel
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=cheetahcloud
+Group=cheetahcloud
+WorkingDirectory=/home/cheetahcloud/market-ops
+ExecStart=/home/cheetahcloud/venv/bin/python /home/cheetahcloud/market-ops/market_origin_bridge.py
+Restart=always
+RestartSec=2s
+
+[Install]
+WantedBy=multi-user.target

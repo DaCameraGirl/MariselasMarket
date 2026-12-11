@@ -1,0 +1,17 @@
+[Unit]
+Description=Refresh Marisela's Market authorized affiliate catalog
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=cheetahcloud
+Group=cheetahcloud
+WorkingDirectory=/home/cheetahcloud/market-ops
+Environment=MARKET_AFFILIATE_CONFIG=/home/cheetahcloud/.local/share/containers/storage/volumes/cc-mariselas-market-data/_data/affiliate-config.json
+Environment=MARKET_AFFILIATE_DATA=/home/cheetahcloud/.local/share/containers/storage/volumes/cc-mariselas-market-data/_data/affiliate-catalog.json
+Environment=MARKET_AFFILIATE_REPORT=/home/cheetahcloud/.local/share/containers/storage/volumes/cc-mariselas-market-data/_data/affiliate-report.json
+Environment=MARKET_AFFILIATE_FILE_UID=1000
+Environment=RAKUTEN_CREDENTIALS_PATH=/home/cheetahcloud/config/mariselas-rakuten-credentials.json
+ExecStart=/usr/bin/podman unshare /home/cheetahcloud/venv/bin/python /home/cheetahcloud/market-ops/sync_affiliates.py
+ExecStart=/usr/bin/podman unshare /home/cheetahcloud/venv/bin/python /home/cheetahcloud/market-ops/sync_affiliate_events.py

@@ -46,10 +46,15 @@ def main() -> int:
     paid = payout_cents(rows)
     if paid is None:
         raise ValueError("Payment report columns or amounts were not recognized")
-    report = {"source": "Rakuten payment history, trailing 90 days", "asOf": today.isoformat(),
-              "conversions": None, "pendingCommissionsCents": None, "approvedCommissionsCents": None,
-              "payoutsCents": paid}
-    atomic_json(Path(os.environ["MARKET_AFFILIATE_REPORT"]), report)
+    report_path = Path(os.environ["MARKET_AFFILIATE_REPORT"])
+    try:
+        report = json.loads(report_path.read_text())
+    except (OSError, ValueError):
+        report = {}
+    report.update({"source": "Rakuten payment history, trailing 90 days", "asOf": today.isoformat(),
+                   "pendingCommissionsCents": None, "approvedCommissionsCents": None,
+                   "payoutsCents": paid})
+    atomic_json(report_path, report)
     print(json.dumps({"report_imported": True, "payment_rows": len(rows)}))
     return 0
 

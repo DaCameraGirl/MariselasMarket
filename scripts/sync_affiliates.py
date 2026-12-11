@@ -25,6 +25,12 @@ def atomic_json(path: Path, value: dict) -> None:
     temporary = path.with_suffix(path.suffix + ".tmp")
     temporary.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
     os.chmod(temporary, 0o600)
+    if path.exists() and hasattr(os, "chown"):
+        current = path.stat()
+        os.chown(temporary, current.st_uid, current.st_gid)
+    elif hasattr(os, "chown") and os.environ.get("MARKET_AFFILIATE_FILE_UID"):
+        uid = int(os.environ["MARKET_AFFILIATE_FILE_UID"])
+        os.chown(temporary, uid, uid)
     temporary.replace(path)
 
 
@@ -40,10 +46,41 @@ def cents(value: str) -> int | None:
 def sync(client: RakutenClient, settings: dict, now: datetime) -> tuple[dict, dict]:
     stamp = now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
     products = []
-    for mid_text, partner in settings.get("partners", {}).items():
+    partners = settings.setdefault("partners", {})
+    eligible_mids = set()
+    offer_page = 1
+    while True:
+        try:
+            listing = client.active_offers(page=offer_page, limit=200)
+        except RuntimeError:
+            break
+        offers = listing.get("offers") or []
+        eligible_mids.update(row.get("advertiser", {}).get("id") for row in offers if isinstance(row, dict))
+        total = listing.get("_metadata", {}).get("total", 0)
+        if not isinstance(total, int) or offer_page * 200 >= total or offer_page >= 1000:
+            break
+        offer_page += 1
+    page = 1
+    while True:
+        try:
+            listing = client.partnerships(page=page, limit=200)
+        except RuntimeError:
+            break  # Per-partner checks below still fail closed if listing is unavailable.
+        rows = listing.get("partnerships") or []
+        for row in rows:
+            advertiser = row.get("advertiser") or {}
+            mid = advertiser.get("id")
+            if not isinstance(mid, int) or mid < 1:
+                continue
+            entry = partners.setdefault(str(mid), {"name": str(advertiser.get("name", ""))[:80],
+                                                    "enabled": False, "status": "unverified", "scopes": []})
+            entry["name"] = str(advertiser.get("name", entry.get("name", "")))[:80]
+        total = listing.get("_metadata", {}).get("total", 0)
+        if not isinstance(total, int) or page * 200 >= total or page >= 1000:
+            break
+        page += 1
+    for mid_text, partner in partners.items():
         mid = int(mid_text)
-        if not partner.get("enabled") or mid == 47453:  # Dreame remains pending.
-            continue
         try:
             partnership = client.partnership(mid)
             advertiser = partnership.get("advertiser") or {}
@@ -51,8 +88,12 @@ def sync(client: RakutenClient, settings: dict, now: datetime) -> tuple[dict, di
                 and int(advertiser.get("id", 0)) == mid
             partner["checkedAt"] = stamp
             partner["status"] = "active" if active else "inactive"
+            partner["offerEligible"] = mid in eligible_mids
             if not active:
                 partner["enabled"] = False
+                continue
+            if not partner.get("enabled") or not partner["offerEligible"] or mid == 47453:
+                # Dreame remains pending until separately approved.
                 continue
             scopes = set(partner.get("scopes", []))
             excluded = set(str(value) for value in partner.get("excludedSkus", []))
@@ -70,7 +111,8 @@ def sync(client: RakutenClient, settings: dict, now: datetime) -> tuple[dict, di
                         link = item.get("linkurl", "").strip()
                         sku = item.get("sku", "").strip()
                         parsed = urlsplit(link)
-                        if not name or not sku or sku in excluded or any(term in name.lower() for term in blocked_terms) \
+                        if str(item.get("mid")) != str(mid) or not name or not sku or sku in excluded \
+                                or any(term in name.lower() for term in blocked_terms) \
                                 or parsed.scheme != "https" or parsed.username or parsed.password \
                                 or parsed.port or not (parsed.hostname == "click.linksynergy.com"
                                                        or (parsed.hostname or "").endswith(".linksynergy.com")):
@@ -80,6 +122,34 @@ def sync(client: RakutenClient, settings: dict, now: datetime) -> tuple[dict, di
                         products.append({"slug": slug, "mid": mid, "merchant": item.get("merchantname") or advertiser.get("name", ""),
                                          "name": name[:180], "category": category, "link": link,
                                          "priceCents": price, "currency": "USD" if price else None})
+            category = partner.get("couponCategory")
+            if partner.get("couponFeedApproved") is True and "promotions" in scopes and category in CATEGORIES:
+                for coupon in client.coupon_links(mid, maximum=100):
+                    if str(coupon.get("advertiserid")) != str(mid):
+                        continue
+                    name = " ".join(coupon.get("offerdescription", "").split())
+                    restriction = " ".join(coupon.get("couponrestriction", "").split())
+                    code = " ".join(coupon.get("couponcode", "").split())
+                    if not 2 <= len(name) <= 180 or any(term in name.lower() for term in blocked_terms):
+                        continue
+                    try:
+                        starts = datetime.fromisoformat(coupon["offerstartdate"].replace("Z", "+00:00"))
+                        ends = datetime.fromisoformat(coupon["offerenddate"].replace("Z", "+00:00"))
+                    except (KeyError, ValueError):
+                        continue
+                    if not starts <= now < ends:
+                        continue
+                    link = coupon.get("clickurl", "")
+                    parsed = urlsplit(link)
+                    if parsed.scheme != "https" or parsed.username or parsed.password or parsed.port \
+                            or parsed.hostname != "click.linksynergy.com":
+                        continue
+                    description = ". ".join(part for part in (f"Code: {code}" if code else "", restriction) if part)
+                    slug = "c-" + hashlib.sha256(f"{mid}:{link}:{name}".encode()).hexdigest()[:24]
+                    products.append({"slug": slug, "mid": mid, "merchant": advertiser.get("name", ""),
+                                     "name": name, "category": category, "description": description[:500],
+                                     "link": link, "priceCents": None, "currency": None, "deal": True,
+                                     "expiresAt": ends.isoformat().replace("+00:00", "Z")})
             if partner.get("deepLinksApproved") is True and {"links", "web", "mobile-web"}.issubset(scopes):
                 hosts = set(partner.get("merchantHosts", []))
                 for offer in partner.get("curatedOffers", [])[:30]:
@@ -115,6 +185,7 @@ def sync(client: RakutenClient, settings: dict, now: datetime) -> tuple[dict, di
             # A failed status check never leaves a previously published partner active.
             partner["status"] = "unknown"
             partner["enabled"] = False
+            partner["offerEligible"] = False
             partner["checkedAt"] = stamp
     unique = {row["slug"]: row for row in products}
     return settings, {"syncedAt": stamp, "products": list(unique.values())}

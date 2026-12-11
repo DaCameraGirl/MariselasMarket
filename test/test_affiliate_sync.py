@@ -9,20 +9,46 @@ from sync_affiliate_report import payout_cents  # noqa: E402
 
 
 class Client:
+    def active_offers(self, page, limit):
+        return {"_metadata": {"total": 1}, "offers": [{"advertiser": {"id": 53950}}]}
+
+    def partnerships(self, page, limit):
+        return {"_metadata": {"total": 3}, "partnerships": [
+            {"advertiser": {"id": 53950, "name": "Synthetic"}, "status": "active"},
+            {"advertiser": {"id": 54233, "name": "Synthetic pending"}, "status": "pending"},
+            {"advertiser": {"id": 47453, "name": "Synthetic Dreame"}, "status": "pending"}]}
+
     def partnership(self, mid):
         if mid == 53950:
             return {"status": "active", "advertiser": {"id": mid, "status": "active", "name": "Synthetic"}}
         return {"status": "pending", "advertiser": {"id": mid, "status": "active"}}
 
     def product_search(self, mid, keyword, maximum):
-        return [{"sku": "A1", "productname": "Filter", "linkurl": "https://click.linksynergy.com/test",
+        return [{"mid": str(mid), "sku": "A1", "productname": "Filter", "linkurl": "https://click.linksynergy.com/test",
                  "saleprice": "12.34", "merchantname": "Synthetic"}]
 
     def deep_link(self, mid, product_url, name=""):
         return "https://click.linksynergy.com/synthetic-offer"
 
+    def coupon_links(self, mid, maximum):
+        return [{"advertiserid": str(mid), "offerdescription": "Filter sale", "couponrestriction": "New customers only",
+                 "couponcode": "SAVE", "offerstartdate": "2026-12-01T00:00:00Z",
+                 "offerenddate": "2026-12-20T00:00:00Z", "clickurl": "https://click.linksynergy.com/coupon"}]
+
 
 class SyncTests(unittest.TestCase):
+    def test_ignores_product_from_another_advertiser(self):
+        class WrongMidClient(Client):
+            def product_search(self, mid, keyword, maximum):
+                item = super().product_search(mid, keyword, maximum)[0]
+                return [{**item, "mid": "54233"}]
+
+        settings = {"partners": {"53950": {"enabled": True,
+            "scopes": ["products", "links", "web", "mobile-web"],
+            "productSearchApproved": True, "queries": {"Kitchen": ["filter"]}}}}
+        _, data = sync(WrongMidClient(), settings, datetime.now(timezone.utc))
+        self.assertEqual(data["products"], [])
+
     def test_disables_inactive_and_never_publishes_pending(self):
         settings = {"partners": {
             "53950": {"enabled": True, "scopes": ["products", "links", "web", "mobile-web"], "productSearchApproved": True,
@@ -55,6 +81,16 @@ class SyncTests(unittest.TestCase):
         self.assertEqual(len(data["products"]), 1)
         self.assertTrue(data["products"][0]["deal"])
         self.assertNotIn("approvalReference", data["products"][0])
+
+    def test_coupon_feed_needs_active_partner_and_permission(self):
+        settings = {"partners": {"53950": {"enabled": True, "scopes": ["links", "web", "mobile-web", "promotions"],
+            "couponFeedApproved": True, "couponCategory": "Kitchen"}}}
+        _, data = sync(Client(), settings, datetime(2026, 12, 11, tzinfo=timezone.utc))
+        self.assertEqual(len(data["products"]), 1)
+        self.assertTrue(data["products"][0]["deal"])
+        self.assertIn("New customers only", data["products"][0]["description"])
+        _, expired = sync(Client(), settings, datetime(2026, 12, 21, tzinfo=timezone.utc))
+        self.assertEqual(expired["products"], [])
 
 
 if __name__ == "__main__":

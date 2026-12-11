@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import { db } from './database.mjs';
 
 const categories = ['Kitchen', 'Groceries', 'Pets', 'Cleaning', 'Appliances', 'Family essentials', 'Household services'];
+const storefrontSlug = value => String(value).toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 80);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 const safeUrl = value => {
   try {
@@ -23,7 +26,8 @@ const permission = (partner, scope) => partner?.enabled === true && partner?.sta
   && Array.isArray(partner.scopes) && partner.scopes.includes(scope)
   && Number.isFinite(Date.parse(partner.checkedAt)) && Date.parse(partner.checkedAt) <= Date.now() + 5 * 60_000
   && Date.now() - Date.parse(partner.checkedAt) < 25 * 60 * 60_000;
-const publishable = partner => ['links','web','mobile-web'].every(scope => permission(partner,scope));
+const publishable = partner => partner?.offerEligible === true
+  && ['links','web','mobile-web'].every(scope => permission(partner,scope));
 const publisher = actor => actor?.role === 'owner' && actor.email?.toLowerCase() === process.env.MARKET_PUBLISHER_EMAIL?.toLowerCase()
   && Boolean(process.env.MARKET_PUBLISHER_EMAIL);
 const paused = mid => db.prepare('SELECT disabled FROM affiliate_partner_controls WHERE mid=?').get(String(mid))?.disabled === 1;
@@ -69,7 +73,7 @@ const card = product => '<article class="panel market-card"><span class="eyebrow
   + '<h2><a href="/product/' + product.slug + '">' + escape(product.name) + '</a></h2><p>' + escape(product.merchant) + '</p>'
   + price(product) + (product.sponsored ? '<p class="pill">Sponsored offer</p>' : '')
   + '<p class="micro">We may earn a commission if you buy through this link.</p><a class="btn" href="/product/' + product.slug + '">View product</a></article>';
-export function marketplacePage(kind, slug = '') {
+export function marketplacePage(kind, slug = '', filters = new URLSearchParams()) {
   const { products, categories } = catalog();
   if (kind === 'privacy') return shell('Marketplace privacy', 'Marketplace privacy choices',
     '<h1>Marketplace privacy</h1><p>Affiliate links can tell the merchant that a visit came from Marisela’s Market. The merchant controls its own site and privacy policy.</p>'
@@ -98,16 +102,48 @@ export function marketplacePage(kind, slug = '') {
       + '<a class="btn" href="/out/' + product.slug + '?count=1" rel="nofollow">Allow anonymous click count & open merchant</a></div>'
       + '<p class="micro muted">Your purchase and checkout take place on the merchant’s website. Product details and prices can change.</p></article>', '/product/' + slug);
   }
+  if (kind === 'storefront') {
+    const merchant = products.find(row => storefrontSlug(row.merchant) === slug)?.merchant;
+    if (!merchant) return null;
+    const listed = products.filter(row => row.merchant === merchant && !row.deal && !row.sponsored);
+    return shell(merchant + ' storefront', 'Authorized products from ' + merchant,
+      '<section class="page-head"><div><a href="/marketplace">← Marketplace</a><h1>' + escape(merchant)
+      + ' storefront</h1><p>Current authorized product links from this partner.</p></div></section>'
+      + '<p class="micro">We may earn a commission if you buy through an affiliate link.</p>'
+      + '<div class="market-grid">' + listed.map(card).join('') + '</div>', '/storefront/' + slug);
+  }
   const deals = kind === 'deals';
   const visible = products.filter(row => deals ? row.deal || row.sponsored : !row.deal && !row.sponsored);
   const heading = deals ? 'Deals & sponsored offers' : 'Household marketplace';
   const intro = deals ? 'Separate merchant promotions and paid placements, shown only while authorized and current.'
     : 'Explore useful household products and services from authorized partners.';
+  const query = String(filters.get?.('q') ?? '').trim().slice(0, 80);
+  const department = categories.includes(filters.get?.('department')) ? filters.get('department') : '';
+  const matching = deals ? visible : visible.filter(row => (!department || row.category === department)
+    && (!query || [row.name,row.merchant,row.category,row.description].some(value => value.toLowerCase().includes(query.toLowerCase()))));
+  const merchants = [...new Set(visible.map(row => row.merchant))].sort((a,b) => a.localeCompare(b));
+  const search = '<form class="market-search" method="get" action="/marketplace" role="search">'
+    + '<label for="market-query">Search products</label><div class="market-search-row"><input id="market-query" name="q" type="search" maxlength="80" value="'
+    + escape(query) + '" placeholder="Search products or partners"><button class="btn primary" type="submit">Search</button></div>'
+    + (department ? '<input type="hidden" name="department" value="' + escape(department) + '">' : '') + '</form>';
+  const departments = '<nav class="market-categories" aria-label="Shop by department"><a class="pill" href="/marketplace">All departments</a>'
+    + categories.map(row => '<a class="pill" href="/marketplace?department=' + encodeURIComponent(row) + '"'
+      + (department === row ? ' aria-current="page"' : '') + '>' + escape(row) + '</a>').join('') + '</nav>';
+  const storefronts = merchants.length ? '<section class="market-storefronts"><h2>Partner storefronts</h2><div class="market-categories">'
+    + merchants.map(row => '<a class="pill" href="/storefront/' + storefrontSlug(row) + '">' + escape(row) + '</a>').join('')
+    + '</div></section>' : '';
+  const featured = !deals ? '<section class="market-featured"><div class="section-head"><div><h2>Featured deals</h2>'
+    + '<p>Only current, authorized merchant promotions appear here.</p></div><a href="/deals">View deals</a></div>'
+    + (products.some(row => row.deal || row.sponsored) ? '<div class="market-grid">'
+      + products.filter(row => row.deal || row.sponsored).slice(0,3).map(card).join('') + '</div>'
+      : '<p class="muted">No verified promotions are live right now.</p>') + '</section>' : '';
   const body = '<section class="page-head"><div><span class="eyebrow">Marisela’s Market</span><h1>' + heading + '</h1><p>' + intro + '</p></div></section>'
-    + (deals ? '' : '<p class="market-categories">' + categories.map(row => '<span class="pill">' + escape(row) + '</span>').join(' ') + '</p>')
+    + (deals ? '' : search + departments + storefronts + featured)
     + '<p class="micro">We may earn a commission if you buy through an affiliate link. Merchant commissions do not affect BasketScout rankings.</p>'
-    + (visible.length ? '<div class="market-grid">' + visible.map(card).join('') + '</div>'
-      : '<section class="panel"><h2>Offers are being prepared</h2><p>Products will appear after current partner and content permissions are verified.</p></section>');
+    + (matching.length ? '<div class="market-grid">' + matching.map(card).join('') + '</div>'
+      : '<section class="panel"><h2>' + (visible.length && !deals ? 'No matching products' : 'Offers are being prepared')
+        + '</h2><p>' + (visible.length && !deals ? 'Try another search or department.'
+          : 'Products will appear after current partner and content permissions are verified.') + '</p></section>');
   return shell(heading, intro, body, deals ? '/deals' : '/marketplace');
 }
 
@@ -119,12 +155,39 @@ export function outbound(slug, count) {
   return product.link;
 }
 
+export function recommendations(category) {
+  if (!categories.includes(category)) return [];
+  return catalog().products.filter(row => row.category === category && !row.deal && !row.sponsored)
+    .slice(0, 3).map(row => ({slug:row.slug, name:row.name, merchant:row.merchant, category:row.category}));
+}
+
+export function receivePostback(token, params) {
+  const configured = process.env.MARKET_RAKUTEN_POSTBACK_SECRET;
+  if (!configured || !/^[a-f0-9]{64}$/.test(configured) || !/^[a-f0-9]{64}$/.test(token)
+      || !timingSafeEqual(Buffer.from(configured), Buffer.from(token))) return false;
+  const sid = params.get('sid');
+  const event = params.get('etransaction_id');
+  const state = params.get('is_event');
+  if (sid === '4790810' && /^[A-Za-z0-9_-]{1,128}$/.test(event ?? '') && ['Y','N'].includes(state)) {
+    const hash = createHash('sha256').update(event).digest('hex');
+    db.prepare('INSERT INTO rakuten_postback_events(event_hash,event_state,received_at) VALUES (?,?,?) '
+      + 'ON CONFLICT(event_hash) DO UPDATE SET event_state=excluded.event_state,received_at=excluded.received_at')
+      .run(hash, state, new Date().toISOString());
+  }
+  return true;
+}
+
 export function revenue(actor) {
   if (!publisher(actor)) return null;
   const clicks = db.prepare('SELECT COALESCE(SUM(clicks),0) total FROM affiliate_clicks').get().total;
   const report = readJson(process.env.MARKET_AFFILIATE_REPORT);
   const partners = readJson(process.env.MARKET_AFFILIATE_CONFIG).partners ?? {};
-  return { clicks, conversions: report.conversions ?? null, pendingCommissionsCents: report.pendingCommissionsCents ?? null,
+  const eventsTime = Date.parse(report.eventsAsOf);
+  const freshEvents = Number.isFinite(eventsTime) && eventsTime <= Date.now() + 5 * 60_000
+    && Date.now() - eventsTime < 25 * 60 * 60_000;
+  return { clicks, conversions: freshEvents ? report.conversions ?? null : null,
+    eventsSource: freshEvents ? report.eventsSource ?? null : null,
+    pendingCommissionsCents: report.pendingCommissionsCents ?? null,
     approvedCommissionsCents: report.approvedCommissionsCents ?? null, payoutsCents: report.payoutsCents ?? null,
     reportAsOf: report.asOf ?? null, reportSource: report.source ?? null,
     partners:Object.entries(partners).map(([mid,row]) => ({mid, name:String(row.name ?? '').slice(0,80),
@@ -147,12 +210,13 @@ export function revenuePage(actor) {
   const money = value => value === null ? 'Unavailable from connected report' : '$' + (value / 100).toFixed(2);
   return shell('Publisher revenue', 'Private publisher revenue dashboard', '<h1>Publisher revenue</h1>'
     + '<p>Private reporting for the publisher account. Figures below come from recorded clicks and imported Rakuten reports.</p>'
-    + '<div class="market-grid">' + [['Clicks',data.clicks],['Conversions',data.conversions ?? 'Unavailable from connected report'],
+    + '<div class="market-grid">' + [['Clicks',data.clicks],['Recent conversion events',data.conversions ?? 'Unavailable from connected report'],
       ['Pending commissions',money(data.pendingCommissionsCents)],['Approved commissions',money(data.approvedCommissionsCents)],
       ['Payouts',money(data.payoutsCents)]].map(([label,value]) => '<section class="panel"><h2>' + escape(label)
       + '</h2><p class="market-price">' + escape(value) + '</p></section>').join('') + '</div>'
-    + '<p class="micro">Report source: ' + escape(data.reportSource || 'No report imported') + '. As of: '
-    + escape(data.reportAsOf || 'Not available') + '.</p><section class="panel"><h2>Partner controls</h2><p>Pause an authorized partner immediately. Re-enable only while its verified status remains current.</p><ul class="row-list">'
+    + '<p class="micro">Payment report: ' + escape(data.reportSource || 'No payment report imported') + '. As of: '
+    + escape(data.reportAsOf || 'Not available') + '. Conversion events: ' + escape(data.eventsSource || 'No current event report')
+    + '. Events are directional and do not establish payable commissions.</p><section class="panel"><h2>Partner controls</h2><p>Pause an authorized partner immediately. Re-enable only while its verified status remains current.</p><ul class="row-list">'
     + data.partners.map(row => '<li class="list-row"><span class="detail">' + escape(row.name || row.mid) + ' · '
       + escape(row.active ? row.paused ? 'Paused' : 'Active' : 'Unavailable') + '</span>'
       + (row.active ? '<button class="btn small" data-mid="' + escape(row.mid) + '" data-enable="'
@@ -162,7 +226,8 @@ export function revenuePage(actor) {
 
 export function sitemap(origin) {
   const pages = ['/marketplace', '/deals', '/marketplace/privacy', '/privacy', '/terms', '/delete-account',
-    ...catalog().products.map(row => '/product/' + row.slug)];
+    ...catalog().products.map(row => '/product/' + row.slug),
+    ...[...new Set(catalog().products.map(row => row.merchant))].map(row => '/storefront/' + storefrontSlug(row))];
   return '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'
     + pages.map(path => '<url><loc>' + escape(origin + path) + '</loc></url>').join('') + '</urlset>';
 }
