@@ -140,6 +140,14 @@ function safeDocument(data) {
     && optionalList(data.mealRequests, row=>object(row) && text(row.id) && text(row.name) && text(row.requester) && dateKey(row.week))
     && optionalList(data.menuTemplates, row=>object(row) && text(row.id) && text(row.name) && list(row.meals,meal))
     && optionalList(data.watch, row=>stock(row) && text(row.id) && (row.target===null || cents(row.target)))
+    && optionalList(data.priceNotes, row=>object(row) && text(row.id) && text(row.lineId)
+      && text(row.itemName) && text(row.productName) && text(row.size)
+      && ['walmart','winn-dixie','publix','kroger'].includes(row.retailer)
+      && text(row.store) && /^\d{5}$/.test(row.zip)
+      && ['Shelf','Online','Pickup','Delivery'].includes(row.method)
+      && cents(row.priceCents) && row.priceCents > 0
+      && text(row.observedAt) && Number.isFinite(Date.parse(row.observedAt))
+      && (row.sourceUrl === '' || text(row.sourceUrl) && /^https:\/\//.test(row.sourceUrl)))
     && (comparison == null || object(comparison) && text(comparison.name) && comparison.name.trim().length > 0
       && comparison.name.length <= 100 && Number.isInteger(comparison.portions) && comparison.portions >= 1
       && comparison.portions <= 100 && cents(comparison.cook) && cents(comparison.order))

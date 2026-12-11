@@ -1,5 +1,6 @@
 import { days, slots, categories, keyText, round } from './domain.mjs';
 import { compareBaskets, promotionFor } from './pricing.mjs';
+import { noteRetailers, recentPriceNotes } from './price-notes.mjs';
 import { state, library, dateKey, parseDate, addDays, pendingMeals } from './state.mjs';
 
 export const html = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -161,6 +162,7 @@ export function basket(list, market) {
   return heading('BasketScout', 'Compare verified local grocery offers and see what your basket would cost.',
     btn('Search a product', 'product-search','primary') + btn('Add single item', 'grocery-add') + link('Review grocery list', 'grocery'))
     + (groceryPrices === false ? underConstruction('Live grocery prices', 'You can still make, share and print your grocery list.') : '')
+    + priceNotesPanel(list)
     + '<div class="overview"><div class="stack"><section class="panel"><div class="section-head"><div><h2>Price your basket</h2><p class="muted">'
     + (data?.search ? html(data.context?.label ?? ('Product search · ' + remaining[0].name)) : remaining.length + ' unchecked grocery items') + '</p></div>' + btn(market.pricing ? 'Checking retailers…' : 'Find live prices', 'prices', 'primary',
       market.pricing || !list.some(item=>!market.checked[item.id]) ? 'disabled' : '') + '</div>'
@@ -205,6 +207,41 @@ export function basket(list, market) {
     + (shoppingHandoff === false ? underConstruction('Instacart shopping handoff', 'Use Share on your grocery list to take it with you.') : '')
     + (market.instacart ? '<p class="results"><a class="text-link" href="' + html(market.instacart) + '" target="_blank" rel="noopener">Open your Instacart list →</a></p>' : '')
     + '</section></aside></div>';
+}
+
+function priceNotesPanel(list) {
+  const notes = state.priceNotes ?? [];
+  const current = state.location ? recentPriceNotes(notes, list, state.location.zip) : [];
+  const groups = list.map(item => {
+    const sizes = new Map();
+    for (const note of current.filter(row => row.lineId === item.id)) {
+      const key = keyText(note.size);
+      if (!sizes.has(key)) sizes.set(key, { label: note.size, offers: [] });
+      sizes.get(key).offers.push(note);
+    }
+    return { item, sizes: [...sizes.values()] };
+  }).filter(group => group.sizes.length);
+  const history = [...notes].sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt)).slice(0, 12);
+  return '<section class="panel results"><div class="section-head"><h2>Your store price notes</h2>'
+    + btn('Record a price', 'price-note-add', 'small') + '</div>'
+    + '<p class="muted micro">Prices entered by your household. They are not live retailer quotes. Compare matching products and package sizes, and check the store before buying. Fees and taxes are not included.</p>'
+    + (groups.length ? '<div class="stack results">' + groups.map(({ item, sizes }) =>
+      '<div class="item-group"><h3>' + html(item.name) + '</h3><p class="micro muted">Recent prices for ZIP '
+      + html(state.location.zip) + '. Each package size is compared separately.</p>'
+      + sizes.map(size => '<div class="results"><h4>' + html(size.label) + '</h4><ul class="row-list">'
+      + size.offers.map((note, index) => '<li class="list-row"><div class="detail"><strong>' + html(noteRetailers[note.retailer])
+        + ' · ' + html(note.store) + '</strong><div class="micro muted">' + html(note.productName + ' · ' + note.size
+        + ' · ' + note.method) + ' · Entered ' + html(new Date(note.observedAt).toLocaleString())
+        + (index === 0 && size.offers.length > 1 ? ' · Lowest entered price' : '')
+        + '</div></div><strong>' + usd(note.priceCents) + '</strong></li>').join('')
+      + '</ul></div>').join('') + '</div>').join('') + '</div>' : '<p class="muted results">No recent prices entered for this grocery list and ZIP.</p>')
+    + (history.length ? '<details class="results"><summary>Price history (' + notes.length + ')</summary><ul class="row-list">'
+      + history.map(note => '<li class="list-row"><div class="detail"><strong>' + html(note.itemName)
+        + '</strong><div class="micro muted">' + html((noteRetailers[note.retailer] ?? note.retailer) + ' · ' + note.store
+        + ' · ' + note.size + ' · ZIP ' + note.zip) + ' · ' + html(new Date(note.observedAt).toLocaleString())
+        + '</div></div><strong>' + usd(note.priceCents) + '</strong>'
+        + btn('Remove', 'price-note-remove', 'small quiet', attr('id', note.id)) + '</li>').join('')
+      + '</ul></details>' : '') + '</section>';
 }
 
 function localStores(discovery) {

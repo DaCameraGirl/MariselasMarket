@@ -1,5 +1,11 @@
 # Retailer connections
 
+## Household price notes
+
+In BasketScout, **Record a price** lets a household save the retailer, exact product, package size, store, service ZIP, price type, amount and observation time. Recent entries for the same grocery item and package size are compared within one ZIP. Older entries remain in price history. These are household-entered observations, not retailer-verified quotes; availability, taxes and fees are unknown. They remain separate from the live quote optimizer and can be removed by the household.
+
+Publicly displayed prices do not establish permission for automatic collection, storage or cross-retailer comparison. [Walmart's site terms](https://www.walmart.com/help/article/walmart-com-terms-of-use/3b75080af40340d6bbd596f116fae5a0), [Kroger's site terms](https://www.kroger.com/i/terms/website-and-app), and [Publix's website policies](https://www.publix.com/publix-website-policies) restrict automated collection. Activate an automated source only when the written grant covers the intended collection, retention and display.
+
 ## Operator price observations
 
 `scripts/product_price_tracker.py` is an optional, local Python tool for recording individual product-page observations from Walmart, Winn-Dixie, Publix, or Kroger when the operator has written permission for the particular use. It does not supply BasketScout quotes, store availability, checkout fees, or live price watches. A product page alone cannot establish those details, and the app's existing approval gates remain in place.

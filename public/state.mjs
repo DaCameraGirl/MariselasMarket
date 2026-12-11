@@ -10,6 +10,7 @@ export const fresh = (profile = defaultMarketProfile) => ({
   mileCents: 0, pickupFeeCents: null, deliveryFeeCents: null, averageMph: 25, stopMinutes: 8, minimumSavings: 0,
   receipts: [], budgets: { week: {}, month: {}, year: {} }, consumption: [], menuTemplates: [], mealRequests: [],
   watch: [], watchAuto:false, clipped: [], restaurantFavorites: [], mealCostComparison: null,
+  priceNotes: [],
   bulkSettings: { line: '', weekly: null, weeks: null, maxPacks: null, annual: null },
 });
 let storageIssue = false;

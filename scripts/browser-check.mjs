@@ -81,6 +81,31 @@ try {
   await button('Add grocery item').click();
   await page.getByLabel('Item name').fill('Guest groceries');
   await button('Add item').click();
+  if (!hosted) {
+    await nav('BasketScout');
+    await button('Record a price').click();
+    const guestItemId = await page.locator('select[name=line] option').filter({ hasText: 'Guest groceries' }).getAttribute('value');
+    await page.getByLabel('Grocery item').selectOption(guestItemId);
+    await page.getByLabel('Store name or number').fill('Sample store 1');
+    await page.getByLabel('Exact product name').fill('Guest groceries, one pack');
+    await page.getByLabel('Package size (for example, 1 gal)').fill('1 pack');
+    await page.getByLabel('Price in USD').fill('4.99');
+    await page.getByLabel('Service ZIP').fill('45202');
+    await button('Save observed price').click();
+    await button('Record a price').click();
+    await page.getByLabel('Grocery item').selectOption(guestItemId);
+    await page.getByLabel('Retailer').selectOption('publix');
+    await page.getByLabel('Store name or number').fill('Sample store 2');
+    await page.getByLabel('Exact product name').fill('Guest groceries, one pack');
+    await page.getByLabel('Package size (for example, 1 gal)').fill('1 pack');
+    await page.getByLabel('Price in USD').fill('5.99');
+    await page.getByLabel('Service ZIP').fill('45202');
+    await button('Save observed price').click();
+    await page.getByText('Price history (2)').waitFor();
+    await page.reload();
+    await nav('BasketScout');
+    await page.getByText('Price history (2)').waitFor();
+  }
   await nav('Pantry');
   await button('Add pantry item').click();
   await page.getByLabel('Item name').fill('Guest pantry stock');
@@ -182,6 +207,12 @@ try {
   await page.getByLabel('ZIP code',{exact:true}).fill('45202');
   await button('Find my ZIP').click();
   await page.getByText('Shopping ZIP 45202',{exact:false}).waitFor();
+  if (!hosted) {
+    await nav('BasketScout');
+    await page.getByText('Walmart · Sample store 1', { exact: true }).waitFor();
+    await page.getByText('Lowest entered price', { exact: false }).waitFor();
+    await nav('Cook or Order');
+  }
   await button('Find restaurants').click();
   await page.getByLabel('Category',{exact:true}).selectOption('Pizza');
   await button('Search nearby').click();

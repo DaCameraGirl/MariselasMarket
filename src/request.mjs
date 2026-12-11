@@ -19,6 +19,7 @@ const assets = new Map([
   ['/views.mjs', ['views.mjs', 'text/javascript']],
   ['/domain.mjs', ['domain.mjs', 'text/javascript']],
   ['/pricing.mjs', ['pricing.mjs', 'text/javascript']],
+  ['/price-notes.mjs', ['price-notes.mjs', 'text/javascript']],
   ['/household.mjs', ['household.mjs', 'text/javascript']],
   ...['receipt','meal-tools','pantry-tools','media','savings','route-tools','recall-match','expansion-view','offline','cook-order','restaurant-view'].map(name =>
     ['/' + name + '.mjs', [name + '.mjs', 'text/javascript']]),

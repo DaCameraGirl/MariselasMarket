@@ -542,6 +542,43 @@ function optimizer() {
     save({ priced: false });
   });
 }
+function addPriceNote() {
+  const items = currentList();
+  if (!items.length) return report('Add a grocery item before recording a store price.');
+  editor('Record a store price', '<p class="muted micro">Enter a price you observed. This will not become a verified live retailer quote.</p>'
+    + '<label>Grocery item<select name="line" required><option value="" selected disabled>Choose an item</option>'
+    + items.map(item => '<option value="' + html(item.id) + '">' + html(item.name + ' · ' + item.qty + ' ' + item.unit)
+      + '</option>').join('') + '</select></label>'
+    + '<div class="form-grid"><label>Retailer<select name="retailer" required>'
+    + [['walmart','Walmart'],['winn-dixie','Winn-Dixie'],['publix','Publix'],['kroger','Kroger']]
+      .map(([value,label]) => '<option value="' + value + '">' + label + '</option>').join('') + '</select></label>'
+    + field('Store name or number', 'store', '', 'required maxlength="100"')
+    + field('Exact product name', 'product', '', 'required maxlength="120"')
+    + field('Package size (for example, 1 gal)', 'size', '', 'required maxlength="60"')
+    + field('Price in USD', 'price', '', 'required type="number" min="0.01" max="10000" step="0.01" inputmode="decimal"')
+    + field('Service ZIP', 'zip', state.location?.zip ?? '', 'required pattern="[0-9]{5}" inputmode="numeric" maxlength="5"')
+    + '<label>Price type<select name="method"><option>Shelf</option><option>Online</option><option>Pickup</option><option>Delivery</option></select></label></div>',
+  'Save observed price', data => {
+    const item = items.find(row => row.id === data.get('line'));
+    const retailer = data.get('retailer');
+    const store = tidy(data.get('store'));
+    const productName = tidy(data.get('product'));
+    const size = tidy(data.get('size'));
+    const zip = String(data.get('zip') ?? '').trim();
+    const method = data.get('method');
+    const priceCents = centsFromField(data.get('price'));
+    if (!item || !['walmart','winn-dixie','publix','kroger'].includes(retailer) || !store || !productName || !size
+      || !/^\d{5}$/.test(zip) || !['Shelf','Online','Pickup','Delivery'].includes(method)
+      || !priceCents || priceCents > 1_000_000) throw new Error('Complete the product, store, ZIP and positive price.');
+    if ((state.priceNotes ?? []).length >= 2000) throw new Error('Price history is full. Remove older entries first.');
+    state.priceNotes ??= [];
+    state.priceNotes.unshift({ id: id(), lineId: item.id, itemName: item.name, productName, size,
+      retailer, store, zip, method, priceCents, observedAt: new Date().toISOString(), sourceUrl: '' });
+    modal.close();
+    save({ priced: false });
+    report('Store price recorded.');
+  });
+}
 async function discover() {
   if (!state.location) return editLocation();
   const scope = state.location;
@@ -1259,6 +1296,10 @@ const handlers = {
     save({priced:false});
   },'clip-coupon':data=>{toggle(state.clipped,data.id);save({priced:false});},
   'product-search':arbitrarySearch,'route-checklist':routeChecklist,'print-route':printSections,
+  'price-note-add':addPriceNote,
+  'price-note-remove':data=>confirmAction('Remove observed price','Remove this entry from your price history?','Remove price',()=>{
+    state.priceNotes=state.priceNotes.filter(note=>note.id!==data.id); save({priced:false});
+  }),
   'bulk-settings':bulkSettings,'pantry-use':data=>pantryUse(state.pantry.find(row=>row.id===data.id)),
   'receipt-photo':()=>imageEntry('Scan receipt','receipt','Use a clear photo of the entire receipt. The image is processed locally and is discarded when you close this page.'),
   'recipe-import':recipeImport,
@@ -1354,6 +1395,7 @@ const writeActions=new Set(['location','household','optimizer','menu','duplicate
   'save-list','saved-add','saved-delete','store-favorite','edit-budget','receipt-add','receipt-edit','receipt-photo',
   'receipt-remove','assign-shopper','resolve-request','suggest-menu','menu-save','menu-delete','menu-apply','pantry-use',
   'watch-add','watch-edit','watch-remove','watch-auto','clip-coupon','bulk-settings','restaurant-plan','restaurant-from-quote',
+  'price-note-add','price-note-remove',
   'dining-favorite','dining-unfavorite','dining-record','meal-cost-compare','meal-cost-plan','meal-cost-clear']);
 const mutatesHousehold=action=>writeActions.has(action)||/^(?:grocery|recurring|pantry)-(?:add|edit)$/.test(action);
 document.addEventListener('click', async event => {
