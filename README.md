@@ -32,6 +32,8 @@ BasketScout compares individual merchandise prices and single- and multi-store p
 
 The [retailer integration guide](docs/retailers.md) covers operator configuration, the adapter contract, and Walmart Agent Gateway’s and OPD’s separate access programs. The dashboard tracks 24 retailers and programs, including the Flipp content partnership entry. Walmart OPD has a native adapter. Retailers without a provider-confirmed API contract are registered and disabled by default. Instacart is optional shopping handoff only, with its own approval gate. The application has no paid service dependencies.
 
+The [Rakuten Advertising operator guide](docs/affiliate.md) documents the separate affiliate API client, partnership gates, private commission reporting, and the disclosure required before any approved affiliate links are published. No Rakuten product feed or Sam’s Club link is enabled in the app.
+
 BasketScout also lets a household record its own observed prices for Walmart, Winn-Dixie, Publix, and Kroger. It keeps a dated history and compares recent entries for the same grocery item, service ZIP, and package size. These entries are labeled as household observations; they do not become verified live quotes or checkout totals. See the retailer guide for the separate, permission-gated Python page tracker.
 
 ## Cook or Order and household expansion
