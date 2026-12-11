@@ -1,4 +1,4 @@
-"""Set only Marisela's Market origin in CheetahCloud and restart that app."""
+"""Set Marisela's Market origin and redeploy so the container receives it."""
 
 from __future__ import annotations
 
@@ -19,8 +19,8 @@ def main() -> None:
         raise RuntimeError("App identity did not match Marisela's Market")
     result = client.call("env.set", actor="market-domain-deploy", app_id=APP_ID,
                          key="MARKET_ORIGIN", value=ORIGIN, secret=False)
-    job = client.call("lifecycle", actor="market-domain-deploy", app_id=APP_ID, action="restart")
-    print(json.dumps({"app_id": APP_ID, "origin": ORIGIN, "env": result, "restart": job}))
+    job = client.call("deploy", actor="market-domain-deploy", app_id=APP_ID, trigger="origin-change")
+    print(json.dumps({"app_id": APP_ID, "origin": ORIGIN, "env": result, "deploy": job}))
 
 
 if __name__ == "__main__":

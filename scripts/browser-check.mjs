@@ -143,10 +143,12 @@ try {
   assert.ok(await page.getByLabel('Copy my guest plans and preferences to my new household').isChecked());
   assert.equal(await page.getByLabel('Keep me signed in').isChecked(), false);
   await page.getByLabel('Keep me signed in').check();
-  const [copied] = await Promise.all([
-    page.waitForResponse(response => response.url().endsWith('/api/account/save')),
-    button('Create household account').click(),
-  ]);
+  const registeredResponse = page.waitForResponse(response => response.url().endsWith('/api/account/register'));
+  const copiedResponse = page.waitForResponse(response => response.url().endsWith('/api/account/save'), { timeout: 15000 });
+  await button('Create household account').click();
+  const registered = await registeredResponse;
+  assert.equal(registered.status(), 200, await registered.text());
+  const copied = await copiedResponse;
   assert.equal(copied.status(), 200, await copied.text());
   await button('My account').waitFor();
   const cookie = (await context.cookies(origin)).find(item => item.name === sessionName);
