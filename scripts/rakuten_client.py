@@ -40,6 +40,13 @@ def _child_text(element: ElementTree.Element, name: str) -> str:
     return ""
 
 
+def _child_attribute(element: ElementTree.Element, name: str, attribute: str) -> str:
+    for child in element:
+        if child.tag.rsplit("}", 1)[-1] == name:
+            return child.attrib.get(attribute, "")
+    return ""
+
+
 @dataclass
 class RakutenClient:
     client_id: str = field(repr=False)
@@ -138,7 +145,10 @@ class RakutenClient:
             if item.tag.rsplit("}", 1)[-1] != "item":
                 continue
             products.append({name: _child_text(item, name) for name in
-                             ("mid", "merchantname", "sku", "productname", "upccode", "price", "saleprice", "linkurl")})
+                             ("mid", "merchantname", "sku", "productname", "upccode", "price", "saleprice",
+                              "linkurl", "imageurl")})
+            products[-1]["price_currency"] = _child_attribute(item, "price", "currency")
+            products[-1]["saleprice_currency"] = _child_attribute(item, "saleprice", "currency")
         return products
 
     def coupon_links(self, mid: int, *, maximum: int = 100) -> list[dict]:

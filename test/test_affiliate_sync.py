@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from sync_affiliates import cents, sync  # noqa: E402
+from sync_affiliates import cents, promotion_date_issue, sync  # noqa: E402
 from sync_affiliate_report import payout_cents  # noqa: E402
 
 
@@ -25,7 +25,7 @@ class Client:
 
     def product_search(self, mid, keyword, maximum):
         return [{"mid": str(mid), "sku": "A1", "productname": "Filter", "linkurl": "https://click.linksynergy.com/test",
-                 "saleprice": "12.34", "merchantname": "Synthetic"}]
+                 "saleprice": "12.34", "saleprice_currency": "USD", "merchantname": "Synthetic"}]
 
     def deep_link(self, mid, product_url, name=""):
         return "https://click.linksynergy.com/synthetic-offer"
@@ -91,6 +91,41 @@ class SyncTests(unittest.TestCase):
         self.assertIn("New customers only", data["products"][0]["description"])
         _, expired = sync(Client(), settings, datetime(2026, 12, 21, tzinfo=timezone.utc))
         self.assertEqual(expired["products"], [])
+
+    def test_quarantines_title_dates_that_conflict_with_feed(self):
+        start = datetime(2026, 6, 1, tzinfo=timezone.utc)
+        end = datetime(2026, 12, 31, tzinfo=timezone.utc)
+        self.assertEqual(promotion_date_issue("Summer Sale", start, end), "title_season_conflict")
+        self.assertEqual(promotion_date_issue("Offer ends July 31", start, end), "title_expiry_conflict")
+        self.assertEqual(promotion_date_issue("Offer 07/08", start, end), "ambiguous_title_date")
+        self.assertEqual(promotion_date_issue("Winter offer", end, start), "ambiguous_api_dates")
+
+        class ContradictoryCouponClient(Client):
+            def coupon_links(self, mid, maximum):
+                coupon = super().coupon_links(mid, maximum)[0]
+                return [{**coupon, "offerdescription": "Summer Sale", "offerenddate": "2026-12-31T00:00:00Z"}]
+
+        settings = {"partners": {"53950": {"enabled": True,
+            "scopes": ["links", "web", "mobile-web", "promotions"],
+            "couponFeedApproved": True, "couponCategory": "Kitchen"}}}
+        _, data = sync(ContradictoryCouponClient(), settings, datetime(2026, 12, 11, tzinfo=timezone.utc))
+        self.assertEqual(data["products"], [])
+        self.assertEqual(data["quarantine"][0]["reason"], "title_season_conflict")
+
+    def test_deduplicates_equivalent_coupons_and_products(self):
+        class DuplicateClient(Client):
+            def product_search(self, mid, keyword, maximum):
+                return super().product_search(mid, keyword, maximum) * 2
+
+            def coupon_links(self, mid, maximum):
+                return super().coupon_links(mid, maximum) * 2
+
+        settings = {"partners": {"53950": {"enabled": True,
+            "scopes": ["links", "web", "mobile-web", "products", "promotions"],
+            "productSearchApproved": True, "queries": {"Kitchen": ["filter"]},
+            "couponFeedApproved": True, "couponCategory": "Kitchen"}}}
+        _, data = sync(DuplicateClient(), settings, datetime(2026, 12, 11, tzinfo=timezone.utc))
+        self.assertEqual(len(data["products"]), 2)
 
 
 if __name__ == "__main__":

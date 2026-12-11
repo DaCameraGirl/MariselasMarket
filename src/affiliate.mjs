@@ -43,16 +43,24 @@ export function catalog() {
     const partner = partners[String(row.mid)];
     const required = row.sponsored ? 'sponsored' : row.deal ? 'promotions' : 'products';
     return !paused(row.mid) && permission(partner, required) && publishable(partner)
+      && (row.kind === 'product' && !row.deal && !row.sponsored
+        || row.kind === 'coupon' && row.deal === true && !row.sponsored
+        || row.kind === 'campaign' && (row.deal === true || row.sponsored === true))
       && /^[a-z0-9-]{2,100}$/.test(row.slug ?? '') && typeof row.name === 'string'
       && row.name.length <= 180 && categories.includes(row.category) && affiliateUrl(row.link)
       && (!row.expiresAt || Date.parse(row.expiresAt) > Date.now())
       && (!row.priceCents || Number.isSafeInteger(row.priceCents) && row.priceCents > 0);
   }).map(row => ({ slug:row.slug, mid:row.mid, merchant:String(row.merchant ?? '').slice(0,80),
-    name:row.name, category:row.category, description:String(row.description ?? '').slice(0,500),
+    name:row.name, kind:row.kind, category:row.category, description:String(row.description ?? '').slice(0,500),
     link:affiliateUrl(row.link), priceCents:row.priceCents ?? null, currency:row.currency === 'USD' ? 'USD' : null,
+    image:row.kind === 'product' && /^\/affiliate-image\/p-[a-f0-9]{24}\.(?:jpg|png|webp)$/.test(row.image ?? '') ? row.image : null,
     deal:row.deal === true, sponsored:row.sponsored === true, expiresAt:row.expiresAt ?? null,
     syncedAt:data.syncedAt })) : [];
   return { products, categories, syncedAt:fresh ? data.syncedAt : null };
+}
+
+export function affiliateImage(path) {
+  return catalog().products.some(row => row.image === path) ? path.slice('/affiliate-image/'.length) : null;
 }
 
 function shell(title, description, body, canonical) {
@@ -68,11 +76,15 @@ function shell(title, description, body, canonical) {
     + '<p>No personal shopping activity is collected here unless you choose anonymous click counting. Read our <a href="/marketplace/privacy">marketplace privacy choices</a>.</p></footer></body></html>';
 }
 const price = product => product.currency === 'USD' && product.priceCents
-  ? '<p class="market-price">Catalog price: $' + (product.priceCents / 100).toFixed(2) + '</p><p class="micro muted">Feed price may change. Check the merchant before buying.</p>' : '';
+  ? '<p class="market-price">Rakuten catalog price: $' + (product.priceCents / 100).toFixed(2) + '</p><p class="micro muted">Feed price may change. Check the merchant before buying.</p>' : '';
 const card = product => '<article class="panel market-card"><span class="eyebrow">' + escape(product.category) + '</span>'
+  + (product.image ? '<img class="market-image" src="' + escape(product.image) + '" alt="" loading="lazy" decoding="async">' : '')
   + '<h2><a href="/product/' + product.slug + '">' + escape(product.name) + '</a></h2><p>' + escape(product.merchant) + '</p>'
-  + price(product) + (product.sponsored ? '<p class="pill">Sponsored offer</p>' : '')
-  + '<p class="micro">We may earn a commission if you buy through this link.</p><a class="btn" href="/product/' + product.slug + '">View product</a></article>';
+  + (product.kind === 'coupon' ? '<p class="pill">Merchant coupon</p>' : product.kind === 'campaign' ? '<p class="pill">Merchant promotion</p>' : '')
+  + price(product) + (product.deal && product.description ? '<p class="micro">' + escape(product.description) + '</p>' : '')
+  + (product.deal && product.expiresAt ? '<p class="micro muted">Ends ' + escape(product.expiresAt.slice(0,10)) + ' UTC</p>' : '')
+  + (product.sponsored ? '<p class="pill">Sponsored offer</p>' : '')
+  + '<p class="micro">Affiliate link · We may earn a commission.</p><a class="btn" href="/product/' + product.slug + '">View ' + (product.kind === 'product' ? 'product' : 'offer') + '</a></article>';
 export function marketplacePage(kind, slug = '', filters = new URLSearchParams()) {
   const { products, categories } = catalog();
   if (kind === 'privacy') return shell('Marketplace privacy', 'Marketplace privacy choices',
@@ -94,6 +106,7 @@ export function marketplacePage(kind, slug = '', filters = new URLSearchParams()
     const product = products.find(row => row.slug === slug);
     if (!product) return null;
     return shell(product.name, product.description || product.name, '<article class="panel market-detail"><a href="/marketplace">← Marketplace</a>'
+      + (product.image ? '<img class="market-image" src="' + escape(product.image) + '" alt="' + escape(product.name) + '" decoding="async">' : '')
       + '<span class="eyebrow">' + escape(product.category) + '</span><h1>' + escape(product.name) + '</h1><p>'
       + escape(product.description || product.merchant) + '</p><p>Sold by ' + escape(product.merchant) + '</p>' + price(product)
       + (product.sponsored ? '<p class="pill">Sponsored offer</p>' : '')
@@ -113,14 +126,16 @@ export function marketplacePage(kind, slug = '', filters = new URLSearchParams()
       + '<div class="market-grid">' + listed.map(card).join('') + '</div>', '/storefront/' + slug);
   }
   const deals = kind === 'deals';
-  const visible = products.filter(row => deals ? row.deal || row.sponsored : !row.deal && !row.sponsored);
+  const visible = products.filter(row => deals ? ['coupon','campaign'].includes(row.kind) : row.kind === 'product');
   const heading = deals ? 'Deals & sponsored offers' : 'Household marketplace';
   const intro = deals ? 'Separate merchant promotions and paid placements, shown only while authorized and current.'
     : 'Explore useful household products and services from authorized partners.';
   const query = String(filters.get?.('q') ?? '').trim().slice(0, 80);
   const department = categories.includes(filters.get?.('department')) ? filters.get('department') : '';
-  const matching = deals ? visible : visible.filter(row => (!department || row.category === department)
+  const matching = visible.filter(row => (!department || row.category === department)
     && (!query || [row.name,row.merchant,row.category,row.description].some(value => value.toLowerCase().includes(query.toLowerCase()))));
+  const featuredRows = products.filter(row => ['coupon','campaign'].includes(row.kind)
+    && (!department || row.category === department)).slice(0,3);
   const merchants = [...new Set(visible.map(row => row.merchant))].sort((a,b) => a.localeCompare(b));
   const search = '<form class="market-search" method="get" action="/marketplace" role="search">'
     + '<label for="market-query">Search products</label><div class="market-search-row"><input id="market-query" name="q" type="search" maxlength="80" value="'
@@ -132,18 +147,19 @@ export function marketplacePage(kind, slug = '', filters = new URLSearchParams()
   const storefronts = merchants.length ? '<section class="market-storefronts"><h2>Partner storefronts</h2><div class="market-categories">'
     + merchants.map(row => '<a class="pill" href="/storefront/' + storefrontSlug(row) + '">' + escape(row) + '</a>').join('')
     + '</div></section>' : '';
-  const featured = !deals ? '<section class="market-featured"><div class="section-head"><div><h2>Featured deals</h2>'
-    + '<p>Only current, authorized merchant promotions appear here.</p></div><a href="/deals">View deals</a></div>'
-    + (products.some(row => row.deal || row.sponsored) ? '<div class="market-grid">'
-      + products.filter(row => row.deal || row.sponsored).slice(0,3).map(card).join('') + '</div>'
+  const featured = !deals ? '<section class="market-featured"><div class="section-head"><div><h2>Featured deals' + (department ? ' in ' + escape(department) : '') + '</h2>'
+    + '<p>Only current, authorized merchant promotions appear here.</p></div><a href="/deals' + (department ? '?department=' + encodeURIComponent(department) : '') + '">View deals</a></div>'
+    + (featuredRows.length ? '<div class="market-grid">'
+      + featuredRows.map(card).join('') + '</div>'
       : '<p class="muted">No verified promotions are live right now.</p>') + '</section>' : '';
+  const disclosure = '<aside class="market-disclosure"><strong>Affiliate disclosure:</strong> We may earn a commission when you buy through a merchant link. Sponsored content is labeled. Commissions never affect BasketScout price rankings.</aside>';
   const body = '<section class="page-head"><div><span class="eyebrow">Marisela’s Market</span><h1>' + heading + '</h1><p>' + intro + '</p></div></section>'
-    + (deals ? '' : search + departments + storefronts + featured)
-    + '<p class="micro">We may earn a commission if you buy through an affiliate link. Merchant commissions do not affect BasketScout rankings.</p>'
+    + disclosure + (deals ? departments : search + departments + storefronts + featured)
     + (matching.length ? '<div class="market-grid">' + matching.map(card).join('') + '</div>'
-      : '<section class="panel"><h2>' + (visible.length && !deals ? 'No matching products' : 'Offers are being prepared')
-        + '</h2><p>' + (visible.length && !deals ? 'Try another search or department.'
-          : 'Products will appear after current partner and content permissions are verified.') + '</p></section>');
+      : '<section class="panel market-empty"><h2>' + (query ? 'No matching products' : department ? 'Nothing live in ' + escape(department) + ' yet' : 'Offers are being prepared')
+        + '</h2><p>' + (query ? 'Try another search or department.' : department
+          ? 'We’ll show ' + escape(department.toLowerCase()) + ' ' + (deals ? 'deals' : 'products') + ' when an approved partner has current, authorized listings.'
+          : 'Listings appear after current partner and content permissions are verified.') + '</p></section>');
   return shell(heading, intro, body, deals ? '/deals' : '/marketplace');
 }
 

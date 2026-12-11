@@ -2,7 +2,7 @@
   "partners": {
     "53950": {"name": "Waterdrop Filter", "enabled": false, "status": "unverified", "checkedAt": null,
       "productSearchApproved": false, "couponFeedApproved": false, "couponCategory": "Kitchen",
-      "scopes": [], "queries": {"Kitchen": ["water filter"]}},
+      "imageHosts": [], "scopes": [], "queries": {"Kitchen": ["water filter"]}},
     "54233": {"name": "Keeper Security", "enabled": false, "status": "unverified", "checkedAt": null,
       "productSearchApproved": false, "couponFeedApproved": false, "couponCategory": "Household services",
       "scopes": [], "queries": {"Household services": ["password manager"]}},

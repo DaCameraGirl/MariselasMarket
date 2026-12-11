@@ -16,6 +16,13 @@ def main() -> None:
                            credentials["publisher_sid"], credentials.get("web_security_token", ""),
                            approved_mids=frozenset(mids))
     results: dict[str, object] = {}
+    try:
+        products = client.product_search(53950, "water filter", maximum=10)
+        results["waterdrop_product_media"] = {"image_hosts": sorted({urlsplit(row.get("imageurl", "")).hostname
+            for row in products if urlsplit(row.get("imageurl", "")).hostname}),
+            "currencies": sorted({row.get("saleprice_currency") or row.get("price_currency") for row in products})}
+    except (RuntimeError, ValueError, PermissionError) as exc:
+        results["waterdrop_product_media"] = {"access": "unavailable", "reason": str(exc)}
     for name, operation in (("active_offers", lambda: client.active_offers().get("offers", [])),
                             ("transactions", client.transactions), ("postback_status", client.postback_status)):
         try:

@@ -8,14 +8,18 @@ import { join } from 'node:path';
 
 const hosted = process.env.MARKET_REVIEW_URL;
 const fixture = hosted ? null : await mkdtemp(join(tmpdir(),'market-browser-'));
+const imageSlug = 'p-' + 'a'.repeat(24);
 if (fixture) {
   const checkedAt = new Date().toISOString();
+  await mkdir(join(fixture,'affiliate-images'));
+  await writeFile(join(fixture,'affiliate-images',imageSlug+'.png'),Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/lZkAAAAASUVORK5CYII=','base64'));
   await writeFile(join(fixture,'config.json'),JSON.stringify({partners:{53950:{enabled:true,status:'active',
     offerEligible:true,checkedAt,scopes:['links','web','mobile-web','products','promotions']}}}));
   await writeFile(join(fixture,'catalog.json'),JSON.stringify({syncedAt:checkedAt,products:[
-    {slug:'p-synthetic-filter',mid:53950,merchant:'Synthetic merchant',name:'Synthetic kitchen filter',category:'Kitchen',
-      link:'https://click.linksynergy.com/test'},
-    {slug:'c-synthetic-deal',mid:53950,merchant:'Synthetic merchant',name:'Synthetic current deal',category:'Kitchen',
+    {slug:imageSlug,mid:53950,merchant:'Synthetic merchant',name:'Synthetic kitchen filter',category:'Kitchen',kind:'product',
+      link:'https://click.linksynergy.com/test',image:'/affiliate-image/'+imageSlug+'.png'},
+    {slug:'c-synthetic-deal',mid:53950,merchant:'Synthetic merchant',name:'Synthetic current deal',category:'Kitchen',kind:'coupon',
       link:'https://click.linksynergy.com/deal',deal:true,expiresAt:new Date(Date.now()+86400000).toISOString()},
   ]}));
 }
@@ -43,6 +47,15 @@ try {
     await phone.getByRole('heading',{name:'No matching products'}).waitFor();
     await phone.goto(origin + '/marketplace?department=Kitchen');
     await phone.getByRole('heading',{name:'Synthetic kitchen filter'}).waitFor();
+    assert.equal((await phone.request.get(origin+'/affiliate-image/'+imageSlug+'.png')).status(),200);
+    assert.match(await phone.locator('main').innerText(), /Synthetic current deal/);
+    await phone.goto(origin + '/marketplace?department=Groceries');
+    await phone.getByRole('heading',{name:'Nothing live in Groceries yet'}).waitFor();
+    assert.doesNotMatch(await phone.locator('main').innerText(), /Synthetic current deal/);
+    await phone.goto(origin + '/deals?department=Groceries');
+    await phone.getByRole('heading',{name:'Nothing live in Groceries yet'}).waitFor();
+    assert.doesNotMatch(await phone.locator('main').innerText(), /Synthetic current deal/);
+    await phone.goto(origin + '/marketplace?department=Kitchen');
     await phone.getByRole('link',{name:'Synthetic merchant'}).click();
     await phone.getByRole('heading',{name:'Synthetic merchant storefront'}).waitFor();
     await phone.goto(origin + '/marketplace');

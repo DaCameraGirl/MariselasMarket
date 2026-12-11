@@ -20,7 +20,7 @@ test('publishes only fresh explicitly approved partner content and keeps finance
   process.env.MARKET_PUBLISHER_EMAIL = 'publisher@example.test';
   process.env.MARKET_RAKUTEN_POSTBACK_SECRET = 'a'.repeat(64);
   const checkedAt = new Date().toISOString();
-  const product = {slug:'p-test-product',mid:53950,merchant:'Synthetic merchant',name:'Test filter',
+  const product = {slug:'p-test-product',mid:53950,merchant:'Synthetic merchant',name:'Test filter',kind:'product',
     category:'Kitchen',link:'https://click.linksynergy.com/test',priceCents:1234,currency:'USD'};
   await writeFile(data,JSON.stringify({syncedAt:checkedAt,products:[product,{...product,slug:'p-pending',mid:47453}]}));
   await writeFile(config,JSON.stringify({partners:{53950:{enabled:true,status:'active',offerEligible:true,checkedAt,scopes:['products','links','web','mobile-web']},

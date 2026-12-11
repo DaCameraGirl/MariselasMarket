@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 import { findZip, lookup } from './location.mjs';
 import { adapterDashboard, marketAvailability, marketDiscover, marketHandoff, marketPrices, marketPromotions, publicationStatus } from './provider-registry.mjs';
 import { getRecalls } from './recalls.mjs';
@@ -11,7 +12,7 @@ import { accountInfo, authenticate, guestAccess, logout, privateMode, session, u
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
-import { marketplacePage, outbound, recommendations, receivePostback, revenue, revenuePage, setPartnerEnabled, sitemap } from './affiliate.mjs';
+import { affiliateImage, marketplacePage, outbound, recommendations, receivePostback, revenue, revenuePage, setPartnerEnabled, sitemap } from './affiliate.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
@@ -316,9 +317,17 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
       throw new HttpError(404, 'This API route does not exist.');
     }
     if (['GET','HEAD'].includes(req.method)) {
+      if (/^\/affiliate-image\/p-[a-f0-9]{24}\.(?:jpg|png|webp)$/.test(url.pathname)) {
+        const name = affiliateImage(url.pathname);
+        if (!name || !process.env.MARKET_AFFILIATE_DATA) throw new HttpError(404, 'Image unavailable.');
+        const data = await readFile(join(dirname(process.env.MARKET_AFFILIATE_DATA), 'affiliate-images', name));
+        const type = name.endsWith('.png') ? 'image/png' : name.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+        res.writeHead(200, {'Content-Type':type, 'Content-Length':data.length, 'Cache-Control':'public, max-age=3600'});
+        return res.end(req.method === 'HEAD' ? undefined : data);
+      }
       let page;
       if (url.pathname === '/marketplace') page = marketplacePage('marketplace', '', url.searchParams);
-      else if (url.pathname === '/deals') page = marketplacePage('deals');
+      else if (url.pathname === '/deals') page = marketplacePage('deals', '', url.searchParams);
       else if (url.pathname === '/marketplace/privacy') page = marketplacePage('privacy');
       else if (url.pathname === '/privacy') page = marketplacePage('site-privacy');
       else if (url.pathname === '/terms') page = marketplacePage('terms');
