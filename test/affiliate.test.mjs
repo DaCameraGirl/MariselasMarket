@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { catalog, marketplacePage, revenue, sitemap } from '../src/affiliate.mjs';
+import { catalog, marketplacePage, revenue, setPartnerEnabled, sitemap } from '../src/affiliate.mjs';
 import { openDatabase, withDatabase } from '../src/database.mjs';
 
 test('publishes only fresh explicitly approved partner content and keeps finance private', async t => {
@@ -24,15 +24,23 @@ test('publishes only fresh explicitly approved partner content and keeps finance
   await writeFile(data,JSON.stringify({syncedAt:checkedAt,products:[product,{...product,slug:'p-pending',mid:47453}]}));
   await writeFile(config,JSON.stringify({partners:{53950:{enabled:true,status:'active',checkedAt,scopes:['products','links','web','mobile-web']},
     47453:{enabled:false,status:'pending',checkedAt,scopes:[]}}}));
-  assert.deepEqual(catalog().products.map(row=>row.slug),['p-test-product']);
-  assert.match(marketplacePage('marketplace'),/We may earn a commission/);
-  assert.doesNotMatch(marketplacePage('deals'),/Test filter/);
-  assert.match(sitemap('https://mariselasmarket.com'),/product\/p-test-product/);
-  assert.equal(revenue({role:'owner',email:'other@example.test'}),null);
-  assert.equal(revenue({role:'viewer',email:'publisher@example.test'}),null);
   const database = openDatabase(':memory:');
-  try { assert.equal(withDatabase(database, () => revenue({role:'owner',email:'publisher@example.test'})).pendingCommissionsCents,null); }
+  const inside = action => withDatabase(database, action);
+  const publisher = {role:'owner',email:'publisher@example.test'};
+  try {
+    assert.deepEqual(inside(() => catalog().products.map(row=>row.slug)),['p-test-product']);
+    assert.match(inside(() => marketplacePage('marketplace')), /We may earn a commission/);
+    assert.doesNotMatch(inside(() => marketplacePage('deals')), /Test filter/);
+    assert.match(inside(() => sitemap('https://mariselasmarket.com')), /product\/p-test-product/);
+    assert.equal(inside(() => revenue({role:'owner',email:'other@example.test'})),null);
+    assert.equal(inside(() => revenue({role:'viewer',email:'publisher@example.test'})),null);
+    assert.equal(inside(() => revenue(publisher)).pendingCommissionsCents,null);
+    assert.deepEqual(inside(() => setPartnerEnabled(publisher,'53950',false)),{mid:'53950',enabled:false});
+    assert.equal(inside(() => catalog().products.length),0);
+    inside(() => setPartnerEnabled(publisher,'53950',true));
+    assert.equal(inside(() => catalog().products.length),1);
+    await writeFile(config,JSON.stringify({partners:{53950:{enabled:false,status:'inactive',checkedAt,scopes:['products','links']}}}));
+    assert.equal(inside(() => catalog().products.length),0);
+  }
   finally { database.close(); }
-  await writeFile(config,JSON.stringify({partners:{53950:{enabled:false,status:'inactive',checkedAt,scopes:['products','links']}}}));
-  assert.equal(catalog().products.length,0);
 });

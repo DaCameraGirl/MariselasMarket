@@ -11,12 +11,13 @@ import { accountInfo, authenticate, guestAccess, logout, privateMode, session, u
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
-import { marketplacePage, outbound, revenue, revenuePage, sitemap } from './affiliate.mjs';
+import { marketplacePage, outbound, revenue, revenuePage, setPartnerEnabled, sitemap } from './affiliate.mjs';
 
 const assets = new Map([
   ['/', ['index.html', 'text/html']],
   ['/styles.css', ['styles.css', 'text/css']],
   ['/app.mjs', ['app.mjs', 'text/javascript']],
+  ['/publisher.mjs', ['publisher.mjs', 'text/javascript']],
   ['/recipes.mjs', ['recipes.mjs', 'text/javascript']],
   ['/state.mjs', ['state.mjs', 'text/javascript']],
   ['/views.mjs', ['views.mjs', 'text/javascript']],
@@ -161,6 +162,12 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         const data = revenue(user);
         if (!data) throw new HttpError(403, 'Publisher access required.');
         return reply(res, 200, data);
+      }
+      if (req.method === 'POST' && url.pathname === '/api/owner/partner') {
+        const body = await readJson(req, 1000);
+        const result = setPartnerEnabled(user, body.mid, body.enabled);
+        if (!result) throw new HttpError(403, 'Publisher access required.');
+        return reply(res, 200, result);
       }
       if (req.method === 'GET' && url.pathname === '/api/account') {
         if (user && url.searchParams.get('ifVersion') === String(user.version) && url.searchParams.get('role') === user.role) {

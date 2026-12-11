@@ -61,6 +61,9 @@ export function openDatabase(path) {
     product TEXT NOT NULL, day TEXT NOT NULL, clicks INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY(product,day)
   );
+  CREATE TABLE IF NOT EXISTS affiliate_partner_controls (
+    mid TEXT PRIMARY KEY, disabled INTEGER NOT NULL CHECK (disabled IN (0,1))
+  );
   `);
   return db;
 }

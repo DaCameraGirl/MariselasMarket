@@ -23,6 +23,10 @@ const permission = (partner, scope) => partner?.enabled === true && partner?.sta
   && Array.isArray(partner.scopes) && partner.scopes.includes(scope)
   && Number.isFinite(Date.parse(partner.checkedAt)) && Date.parse(partner.checkedAt) <= Date.now() + 5 * 60_000
   && Date.now() - Date.parse(partner.checkedAt) < 25 * 60 * 60_000;
+const publishable = partner => ['links','web','mobile-web'].every(scope => permission(partner,scope));
+const publisher = actor => actor?.role === 'owner' && actor.email?.toLowerCase() === process.env.MARKET_PUBLISHER_EMAIL?.toLowerCase()
+  && Boolean(process.env.MARKET_PUBLISHER_EMAIL);
+const paused = mid => db.prepare('SELECT disabled FROM affiliate_partner_controls WHERE mid=?').get(String(mid))?.disabled === 1;
 
 export function catalog() {
   const settings = readJson(process.env.MARKET_AFFILIATE_CONFIG);
@@ -34,8 +38,7 @@ export function catalog() {
   const products = fresh && Array.isArray(data.products) ? data.products.filter(row => {
     const partner = partners[String(row.mid)];
     const required = row.sponsored ? 'sponsored' : row.deal ? 'promotions' : 'products';
-    return permission(partner, required) && permission(partner, 'links')
-      && permission(partner, 'web') && permission(partner, 'mobile-web')
+    return !paused(row.mid) && permission(partner, required) && publishable(partner)
       && /^[a-z0-9-]{2,100}$/.test(row.slug ?? '') && typeof row.name === 'string'
       && row.name.length <= 180 && categories.includes(row.category) && affiliateUrl(row.link)
       && (!row.expiresAt || Date.parse(row.expiresAt) > Date.now())
@@ -117,14 +120,25 @@ export function outbound(slug, count) {
 }
 
 export function revenue(actor) {
-  const allowed = actor?.role === 'owner' && actor.email?.toLowerCase() === process.env.MARKET_PUBLISHER_EMAIL?.toLowerCase()
-    && Boolean(process.env.MARKET_PUBLISHER_EMAIL);
-  if (!allowed) return null;
+  if (!publisher(actor)) return null;
   const clicks = db.prepare('SELECT COALESCE(SUM(clicks),0) total FROM affiliate_clicks').get().total;
   const report = readJson(process.env.MARKET_AFFILIATE_REPORT);
+  const partners = readJson(process.env.MARKET_AFFILIATE_CONFIG).partners ?? {};
   return { clicks, conversions: report.conversions ?? null, pendingCommissionsCents: report.pendingCommissionsCents ?? null,
     approvedCommissionsCents: report.approvedCommissionsCents ?? null, payoutsCents: report.payoutsCents ?? null,
-    reportAsOf: report.asOf ?? null, reportSource: report.source ?? null };
+    reportAsOf: report.asOf ?? null, reportSource: report.source ?? null,
+    partners:Object.entries(partners).map(([mid,row]) => ({mid, name:String(row.name ?? '').slice(0,80),
+      active:publishable(row), paused:paused(mid), enabled:publishable(row) && !paused(mid)})) };
+}
+
+export function setPartnerEnabled(actor, mid, enabled) {
+  if (!publisher(actor)) return null;
+  if (!/^\d{1,8}$/.test(String(mid)) || typeof enabled !== 'boolean') throw Object.assign(new Error('Invalid partner setting.'),{status:400});
+  const row = readJson(process.env.MARKET_AFFILIATE_CONFIG).partners?.[String(mid)];
+  if (!row || enabled && !publishable(row)) throw Object.assign(new Error('Partner is not currently authorized.'),{status:409});
+  db.prepare('INSERT INTO affiliate_partner_controls(mid,disabled) VALUES (?,?) ON CONFLICT(mid) DO UPDATE SET disabled=excluded.disabled')
+    .run(String(mid), enabled ? 0 : 1);
+  return {mid:String(mid), enabled};
 }
 
 export function revenuePage(actor) {
@@ -138,7 +152,12 @@ export function revenuePage(actor) {
       ['Payouts',money(data.payoutsCents)]].map(([label,value]) => '<section class="panel"><h2>' + escape(label)
       + '</h2><p class="market-price">' + escape(value) + '</p></section>').join('') + '</div>'
     + '<p class="micro">Report source: ' + escape(data.reportSource || 'No report imported') + '. As of: '
-    + escape(data.reportAsOf || 'Not available') + '.</p>', '/owner/revenue');
+    + escape(data.reportAsOf || 'Not available') + '.</p><section class="panel"><h2>Partner controls</h2><p>Pause an authorized partner immediately. Re-enable only while its verified status remains current.</p><ul class="row-list">'
+    + data.partners.map(row => '<li class="list-row"><span class="detail">' + escape(row.name || row.mid) + ' · '
+      + escape(row.active ? row.paused ? 'Paused' : 'Active' : 'Unavailable') + '</span>'
+      + (row.active ? '<button class="btn small" data-mid="' + escape(row.mid) + '" data-enable="'
+        + (row.paused ? 'true' : 'false') + '">' + (row.paused ? 'Resume' : 'Pause') + '</button>' : '') + '</li>').join('')
+    + '</ul><p id="partner-message" role="status"></p></section><script type="module" src="/publisher.mjs"></script>', '/owner/revenue');
 }
 
 export function sitemap(origin) {
