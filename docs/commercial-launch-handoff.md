@@ -1,6 +1,6 @@
 # Marisela's Market commercial launch checkpoint
 
-As of 12 December 2026, `https://mariselasmarket.com` is healthy on CheetahCloud deployment 19 from commit `5661a59`. The dedicated Cloudflare tunnel remains in place. A Market-only loopback origin bridge tracks the current CheetahCloud app port, so a temporary Cloudflare API token is no longer needed.
+As of 12 December 2026, `https://mariselasmarket.com` is healthy on CheetahCloud deployment 20 from commit `4b4f4f7`. The dedicated Cloudflare tunnel remains in place. A Market-only loopback origin bridge tracks the current CheetahCloud app port, so a temporary Cloudflare API token is no longer needed.
 
 ## Verified live
 
@@ -12,6 +12,8 @@ As of 12 December 2026, `https://mariselasmarket.com` is healthy on CheetahCloud
 - Walmart signed affiliate search passed. Kroger authentication, store discovery, product search and store-price presence are active; the live dashboard now reports those capabilities instead of treating Kroger developer access as an unconfigured comparison adapter. A shopper can carry an exact Kroger API product into the household grocery list with its UPC, package, store, source and retrieval time. A selected Kroger store can now match up to 30 unchecked grocery lines, normalize compatible packages, show unit prices and current provider availability, and run the existing whole-package and household-budget calculation as a Kroger-only basket. The production smoke returned 14 stores and three current-price matches in a synthetic Cincinnati check; Kroger returned zero physical stores for Jacksonville ZIP 32246, which remains an honest empty local result. Walmart localized OPD quotes, Kroger shopper cart and Walgreens product pricing remain gated by their specific additional capabilities.
 - Local checks passed: 30 Node tests, 26 Python tests, marketplace phone/desktop browser checks, hosted marketplace checks, and desktop/phone browser checks for guest planning, account upgrade, OCR and offline use.
 - The public product has no install control and suppresses browser install promotion. A production desktop and iPhone browser smoke passed with no horizontal overflow, and signed-out household routes remained denied.
+- The selected Kroger store now belongs to the validated household document and survives guest reload, account upgrade and a separate authenticated browser context. Zero-store responses provide useful non-quote alternatives. The camera workflow now exposes separate rear-camera and device-photo choices, explains on-device processing and manual entry, and refreshes the offline shell at cache version 10. Desktop, 720-pixel tablet and phone widths passed.
+- Browser-owned campaign footage is available locally under `artifacts/browser-campaign/`: a 720×1280 H.264 MP4 and WebM, screenshots and SHA-256 manifest made from the functioning app with an isolated synthetic household. The tracked review queue keeps publishing disabled.
 
 ## Active commercial providers
 
