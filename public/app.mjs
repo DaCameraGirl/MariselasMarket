@@ -19,7 +19,7 @@ const modal = $('#modal');
 const announcement = $('#notice');
 const routes = new Set(['home', 'planner', 'recipes', 'grocery', 'pantry', 'basket', 'budget', 'integrations', 'savings', 'safety', 'warehouse', 'cook-order']);
 const dining = { status:null, offers:null, result:null, cook:null, busy:false, error:'' };
-const kroger = { status:null, stores:[], storeId:'', products:[], term:'', error:'' };
+const kroger = { status:null, stores:[], storeId:'', products:[], term:'', error:'', pricing:false };
 let promotionData = null, promotionsError = '', watched = null, recallData = null, recallError = '', recallQuery = '', labels = [];
 let menuDraftQuote = null;
 let family = [], syncingChecklist = false, refreshingAccount = false;
@@ -36,7 +36,6 @@ let syncError = '';
 let integrationData = null;
 let integrationsError = '';
 let receiptDay = dateKey(new Date());
-let installEvent = null;
 let weekKey = monday();
 let recipeFilter = '';
 let favoritesOnly = false;
@@ -974,9 +973,11 @@ function krogerPanel() {
   if (!kroger.status?.configured) return '';
   const selected = kroger.stores.find(store => store.id === kroger.storeId);
   return '<section class="panel"><div class="section-head"><div><h2>Shop at Kroger</h2>'
-    + '<p class="muted micro">Kroger-only store prices. These results are separate from BasketScout comparisons and are not saved as price history.</p></div></div>'
+    + '<p class="muted micro">Match your grocery list to current Kroger store products, compare package and unit prices, and check the result against your weekly budget. Kroger results remain a one-retailer comparison.</p></div></div>'
     + '<div class="actions">' + btn(selected ? 'Change Kroger store' : 'Find Kroger store', 'kroger-stores', 'small')
     + (selected ? btn('Search Kroger products', 'kroger-search', 'small soft') : '')
+    + (selected ? btn(kroger.pricing ? 'Matching list…' : 'Price my list at Kroger', 'kroger-basket', 'small soft',
+      kroger.pricing || !unchecked().length ? 'disabled' : '') : '')
     + (kroger.status.cartReady && account.email ? (kroger.status.linked
       ? btn('Unlink Kroger cart', 'kroger-unlink', 'small quiet')
       : btn('Link my Kroger cart', 'kroger-link', 'small soft')) : '') + '</div>'
@@ -1000,6 +1001,31 @@ async function loadKroger() {
   try { kroger.status = await api('kroger/status'); }
   catch { kroger.status = null; }
   if (route() === 'basket') render();
+}
+async function priceKrogerBasket() {
+  if (!kroger.storeId) return findKrogerStores();
+  const items = unchecked();
+  if (!items.length || kroger.pricing) return report('Add an unchecked grocery item before pricing the list.');
+  if (items.length > 30) return report('Kroger list pricing can check up to 30 unchecked items at once. Check off or split the list first.');
+  invalidatePrices();
+  const epoch = marketEpoch;
+  kroger.pricing = true;
+  kroger.error = '';
+  render();
+  try {
+    const result = await api('kroger/basket', { items, locationId:kroger.storeId });
+    if (marketEpoch !== epoch) return;
+    for (const offer of result.offers) if (offer.exactUpc && offer.available) market.approved.add(view.offerKey(offer));
+    market.prices = { ...result, time:Date.now(), context:{
+      label:'Kroger list match · ' + result.store.name, budget:currentWeek().targetBudget ?? null } };
+    report(result.offers.length ? 'Kroger list matches are ready to review.' : 'Kroger returned no package-compatible matches.');
+  } catch (error) {
+    if (marketEpoch === epoch) kroger.error = error.message;
+    throw error;
+  } finally {
+    if (marketEpoch === epoch) kroger.pricing = false;
+    render();
+  }
 }
 function findKrogerStores() {
   editor('Find a Kroger store', field('ZIP code', 'zip', state.location?.zip ?? '',
@@ -1375,7 +1401,8 @@ function cookView() {
 
 const handlers = {
   'kroger-stores':findKrogerStores, 'kroger-store':data=>{kroger.storeId=data.id;modal.close();render();},
-  'kroger-search':searchKroger, 'kroger-link':linkKroger, 'kroger-list':data=>addKrogerToList(data.id),
+  'kroger-search':searchKroger, 'kroger-basket':priceKrogerBasket, 'kroger-link':linkKroger,
+  'kroger-list':data=>addKrogerToList(data.id),
   'kroger-unlink':()=>editor('Unlink Kroger cart','<p>Remove this Kroger cart connection?</p>',
     'Unlink',async()=>{await api('kroger/unlink',{});modal.close();await loadKroger();}),
   'kroger-cart':data=>addKrogerProduct(data.id),
@@ -1455,12 +1482,6 @@ const handlers = {
     replaceState(guestState(guestDefaults), account.defaults);
     save();
   }),
-  'install-market': async () => {
-    if (!installEvent) return dialog('Install Marisela’s Market', '<p>Open your browser’s menu and look for Install app or Add to Home Screen. On an iPhone, use Safari’s Share menu.</p>');
-    const event = installEvent;
-    installEvent = null;
-    await event.prompt();
-  },
   location: editLocation, gps: (_, button) => gps(button), household, optimizer, menu: menuEntry,
   previous: () => weekChange(addDays(weekKey, -7)), current: () => weekChange(monday()),
   next: () => weekChange(addDays(weekKey, 7)), duplicate,
@@ -1613,7 +1634,7 @@ api('account').then(info => {
   report('The market server is offline.');
 });
 window.addEventListener('online', () => { if (pendingSave) flushAccount(); });
-window.addEventListener('beforeinstallprompt', event => { event.preventDefault(); installEvent = event; });
+window.addEventListener('beforeinstallprompt', event => event.preventDefault());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/worker.js').catch(() => {});
 setInterval(() => {
   const quotes = market.prices;

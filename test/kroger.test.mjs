@@ -32,6 +32,11 @@ test('Kroger public lookup and shopper cart use separate OAuth grants and protec
       return Response.json({ access_token: 'shopper-token-123', refresh_token: 'refresh-token-123',
         expires_in: 3600, scope: 'cart.basic:write' });
     }
+    if (target.pathname.endsWith('/locations/01400513')) {
+      assert.equal(init.headers.authorization, 'Bearer app-token-123');
+      return Response.json({ data: { locationId: '01400513', name: 'Kroger',
+        address: { addressLine1: '100 Main St', city: 'Cincinnati', state: 'OH', zipCode: '45202' } } });
+    }
     if (target.pathname.endsWith('/locations')) {
       assert.equal(init.headers.authorization, 'Bearer app-token-123');
       assert.equal(target.searchParams.get('filter.zipCode.near'), '45202');
@@ -41,7 +46,8 @@ test('Kroger public lookup and shopper cart use separate OAuth grants and protec
     if (target.pathname.endsWith('/products')) {
       assert.equal(target.searchParams.get('filter.locationId'), '01400513');
       return Response.json({ data: [{ productId: '0001111040101', upc: '0001111040101', description: 'Milk',
-        items: [{ itemId: '0001111040101', size: '1 gal', price: { regular: 4.29 } }] }] });
+        brand: 'Kroger', items: [{ itemId: '0001111040101', size: '1 gal', price: { regular: 4.29 },
+          fulfillment: { inStore: true, curbside: true } }] }] });
     }
     if (target.pathname.endsWith('/cart/add')) {
       assert.match(init.headers.authorization, /^Bearer shopper-token-(123|refreshed)$/);
@@ -55,6 +61,14 @@ test('Kroger public lookup and shopper cart use separate OAuth grants and protec
   assert.equal(kroger.krogerStatus().cartReady, true);
   assert.equal((await kroger.krogerStores('45202'))[0].id, '01400513');
   assert.equal((await kroger.krogerProducts('milk', '01400513'))[0].items[0].regular, 4.29);
+  const basket = await kroger.krogerBasket([{ id:'milk', name:'Milk', qty:2, unit:'gal', upc:'0001111040101',
+    brand:'Kroger', size:'1 gal', generic:false, matchMode:'exact-name' }], '01400513');
+  assert.equal(basket.store.id, '01400513');
+  assert.equal(basket.verifiedCrossRetailer, false);
+  assert.equal(basket.offers.length, 1);
+  assert.deepEqual({ lineId:basket.offers[0].lineId, priceCents:basket.offers[0].priceCents,
+    package:basket.offers[0].package, maxPacks:basket.offers[0].maxPacks, available:basket.offers[0].available },
+    { lineId:'milk', priceCents:429, package:{ qty:1, unit:'gal' }, maxPacks:2, available:true });
   assert.equal(calls.filter(([path]) => path.endsWith('/connect/oauth2/token')).length, 1);
   const authorize = new URL(kroger.startKrogerLink(actor).url);
   assert.equal(authorize.searchParams.get('scope'), 'cart.basic:write');

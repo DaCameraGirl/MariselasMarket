@@ -1,23 +1,11 @@
-# Mobile distribution handoff
+# Browser-first commercial launch
 
-Marisela’s Market is installable as a PWA at `https://mariselasmarket.com`. The existing receipt and barcode camera controls use the device camera through file capture, keep image processing on-device, and allow manual entry. The app supports invited account sign-in, guest planning, server synchronization, encrypted optional offline copies, export, and account deletion. Phone and desktop browser checks run with `npm.cmd run test:browser`; the marketplace layout check runs with `npm.cmd run test:marketplace`.
+`https://mariselasmarket.com` is Marisela’s Market’s complete commercial product on phones, tablets and desktops. Shoppers do not need to download or install anything. Meal planning, pantry and grocery lists, household budgets, retailer connections, camera-based receipt and barcode capture, account privacy controls and shopping workflows must work directly in supported browsers.
 
-Run `npm.cmd run capture:mobile` to save current web-app screenshots for iPhone 13, iPad Pro 11, and Pixel 7 viewports in the ignored `artifacts/mobile-release/` folder. These are review evidence of the real web app, not signed native app screenshots.
+The service worker and encrypted offline-copy feature improve browser reliability but do not gate any normal online feature behind installation. Camera controls use browser file capture, process receipt and barcode images on the device, and retain manual entry as an accessible fallback. Signed-in households synchronize through the existing authenticated backend.
 
-Native iOS and Android store packages have **not** been built, signed, submitted, or tested on physical devices. This Windows checkout has no Android SDK/Studio, Java toolchain, Xcode, Apple signing identity, or Play signing configuration. Apple requires macOS and Xcode for iOS builds. A thin website wrapper alone risks failing Apple's minimum functionality guideline; native camera, barcode, notifications, deep linking, secure session handling, and offline sync require a tested native implementation before submission.
+Run `npm.cmd run test:browser` for the desktop and phone household workflow, OCR, barcode, synchronization and offline-recovery gate. Run `npm.cmd run test:marketplace` for responsive marketplace coverage. Run `npm.cmd run capture:mobile` to save current iPhone 13, iPad Pro 11 and Pixel 7 browser viewport evidence in the ignored `artifacts/mobile-release/` folder.
 
-The publisher must confirm Apple Developer Program and Play Console enrollment, organization identity, bundle/package IDs, signing access, support contact, and permissions for mobile distribution from each retailer and affiliate merchant. Apple and Google require store privacy disclosures. Account deletion is available inside the app and explained at `/delete-account`. Physical goods and services can use merchant checkout handoffs under Apple's App Store rule 3.1.3(e); any future digital subscription needs a separate store-payment review. No subscription is implemented or advertised.
+Native Android and iOS packaging, app bundles, signing, TestFlight, Play Console and app-store submissions are paused by owner direction. Do not purchase enrollment, create wrapper packages, request signing credentials or describe an app-store download as required. Revisit native distribution only if the owner explicitly changes the browser-first strategy.
 
-## Store listing draft
-
-**Name:** Marisela’s Market
-
-**Short description:** Plan family meals, organize groceries and pantry, and track household spending.
-
-**Full description:** Make a seven-day meal plan, scale recipes for your household, and turn meals into an editable grocery list. Keep pantry inventory and receipt records, track a weekly or monthly budget, and share household plans with invited members. BasketScout shows local comparisons only when authorized, current store offers are available. Merchant offers in the separate marketplace carry clear affiliate disclosures. Features requiring a retailer connection may not be available in every area.
-
-**Support/privacy:** `https://mariselasmarket.com/privacy` and `https://mariselasmarket.com/delete-account`. Replace the publisher contact placeholder in the policy before store submission.
-
-This copy describes the current web app. Update it after native implementation and physical-device review. Do not submit the screenshots from automated browser checks as native screenshots unless they accurately match the final signed builds.
-
-Sources: [Apple App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/), [Capacitor environment requirements](https://capacitorjs.com/docs/getting-started/environment-setup), [Google Play Data safety](https://support.google.com/googleplay/answer/11416267), [WebKit iOS Home Screen push support](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/).
+Public support and privacy routes remain `https://mariselasmarket.com/privacy` and `https://mariselasmarket.com/delete-account`. Keep browser permission explanations, account deletion and privacy disclosures accurate as camera, storage and retailer capabilities evolve.

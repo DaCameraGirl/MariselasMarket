@@ -180,12 +180,15 @@ export function basket(list, market) {
       return '<section class="item-group"><h3>' + html(item.name) + '</h3><p class="micro muted">' + itemDescription(item) + '</p>'
         + (offers.length ? '<ul class="row-list">' + offers.map(offer => '<li class="list-row"><input type="checkbox" data-check="offer" '
           + attr('id', offerKey(offer)) + ' aria-label="' + html('Use ' + offer.name + ' from ' + offer.store.name) + '"'
-          + (market.approved.has(offerKey(offer)) ? ' checked' : '') + '><div class="detail"><a class="text-link" href="' + html(offer.url)
-          + '" target="_blank" rel="noopener">' + html(offer.name) + '</a><div class="micro muted">' + html([offer.brand, offer.size,
+          + (market.approved.has(offerKey(offer)) ? ' checked' : '') + (offer.available === true ? '' : ' disabled') + '><div class="detail">'
+          + (offer.url ? '<a class="text-link" href="' + html(offer.url) + '" target="_blank" rel="noopener">' + html(offer.name) + '</a>'
+            : '<strong>' + html(offer.name) + '</strong>') + '<div class="micro muted">' + html([offer.brand, offer.size,
             offer.retailer, offer.store.name, offer.store.address, offer.method, 'ZIP ' + offer.zip].filter(Boolean).join(' · ')) + '</div>'
           + '<div class="micro muted">Product ' + html(offer.productId) + (offer.upc ? ' · UPC ' + html(offer.upc) : '')
           + (offer.gtin ? ' · GTIN ' + html(offer.gtin) : '') + ' · Checked ' + html(new Date(offer.retrievedAt).toLocaleString())
-          + (offer.membershipRequired ? ' · Membership price' : '') + ' · In stock</div>'
+          + (offer.membershipRequired ? ' · Membership price' : '') + ' · ' + html(offer.availabilityStatus
+            ?? (offer.available === true ? 'Available' : 'Availability not confirmed')) + '</div>'
+          + (offer.source ? '<div class="micro muted">Source: ' + html(offer.source) + '</div>' : '')
           + (offer.previousObservation ? '<div class="micro muted">Previous permitted observation '
             + usd(offer.previousObservation.cents) + ' · ' + html(new Date(offer.previousObservation.captured).toLocaleString()) + '</div>' : '')
           + (promotionFor(offer.promotion, offer.priceCents, now, state.memberships.includes(offer.retailerId))?.label

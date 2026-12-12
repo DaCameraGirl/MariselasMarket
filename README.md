@@ -40,11 +40,11 @@ BasketScout also lets a household record its own observed prices for Walmart, Wi
 
 Cook or Order compares verified recipe ingredient checkout against authorized restaurant pickup and delivery quotes. Restaurant meals and leftovers can share a week with cooked meals. Restaurant receipts roll up into household spending. See [restaurant configuration and checkout](docs/cook-or-order.md) and the [feature and verification ledger](docs/expansion.md).
 
-## Private review and PWA
+## Private review and browser experience
 
 The review site marks live features awaiting a connection or approval as **Under construction**. Local meal planning, grocery lists, pantry tools, receipt entry and scanning, and manual Cook or Order comparisons stay available.
 
-See the [private review package](docs/private-review.md) for HTTPS, invite-only review, the persistent volume and the container. The app is installable on supporting browsers. Its service worker caches the app shell, fonts and imagery. Account endpoints and retrieved prices are outside the offline cache. Account holders can save an optional encrypted offline copy of the current menu and shopping list. Signed-in changes require the server to persist; if sync fails, the app displays an unsaved state and provides a retry. Concurrent updates use an optimistic revision to prevent silent overwrites.
+See the [private review package](docs/private-review.md) for HTTPS, invite-only review, the persistent volume and the container. The complete product runs at `mariselasmarket.com` in a supported browser and never requires a download or installation. Its service worker caches the browser shell, fonts and imagery. Account endpoints and retrieved prices are outside the offline cache. Account holders can save an optional encrypted offline copy of the current menu and shopping list. Signed-in changes require the server to persist; if sync fails, the app displays an unsaved state and provides a retry. Concurrent updates use an optimistic revision to prevent silent overwrites.
 
 ## Assets
 

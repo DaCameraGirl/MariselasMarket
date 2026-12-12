@@ -1,5 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { db } from './database.mjs';
+import { convert, gtinKey, keyText } from '../public/domain.mjs';
+import { normalizePackage } from '../public/pricing.mjs';
 
 const base = 'https://api.kroger.com/v1';
 const id = process.env.KROGER_CLIENT_ID ?? '';
@@ -76,6 +78,89 @@ export async function krogerProducts(term, locationId) {
       size: item.size, regular: item.price?.regular ?? null, promo: item.price?.promo ?? null,
       fulfillment: item.fulfillment ?? null })).filter(item => item.itemId) : [] }))
     .filter(row => row.productId && row.name);
+}
+
+const ignoredWords = new Set(['and', 'for', 'the', 'with', 'fresh', 'original', 'natural']);
+const words = value => new Set(keyText(value).split(' ').filter(word => word.length > 1 && !ignoredWords.has(word)));
+const cents = value => {
+  const result = Math.round(Number(value) * 100);
+  return Number.isSafeInteger(result) && result > 0 && result <= 100_000_000 ? result : null;
+};
+function productScore(item, product, productItem) {
+  const exactUpc = Boolean(item.upc && gtinKey(item.upc) === gtinKey(product.upc));
+  if (item.upc && !exactUpc) return null;
+  const requested = words(item.name), found = words(product.name);
+  const matched = [...requested].filter(word => found.has(word)).length;
+  if (!exactUpc && (!requested.size || !matched)) return null;
+  const normalizedName = keyText(product.name), wantedName = keyText(item.name);
+  if (!exactUpc && item.matchMode === 'exact-name' && !normalizedName.includes(wantedName)) return null;
+  const wantedBrand = keyText(item.brand), foundBrand = keyText(product.brand);
+  if (!item.generic && wantedBrand && wantedBrand !== foundBrand) return null;
+  let score = exactUpc ? 10_000 : matched / requested.size * 100;
+  if (wantedBrand && wantedBrand === foundBrand) score += 30;
+  if (normalizedName.includes(wantedName)) score += 25;
+  const wantedPackage = normalizePackage(item.size), productPackage = normalizePackage(productItem.size);
+  if (wantedPackage && productPackage) {
+    const converted = convert(productPackage.qty, productPackage.unit, wantedPackage.unit);
+    if (converted !== null) score += Math.max(0, 20 - Math.abs(converted - wantedPackage.qty) / wantedPackage.qty * 20);
+  }
+  return { score, exactUpc, package: productPackage };
+}
+function basketCandidate(item, product, productItem, store) {
+  const ranking = productScore(item, product, productItem);
+  const priceCents = cents(productItem.promo) ?? cents(productItem.regular);
+  if (!ranking || !priceCents || !ranking.package) return null;
+  const coverage = item.unit === 'pack' ? 1 : convert(ranking.package.qty, ranking.package.unit, item.unit);
+  if (!(coverage > 0)) return null;
+  const packs = Math.ceil(item.qty / coverage - 1e-10);
+  if (!Number.isSafeInteger(packs) || packs < 1 || packs > 99) return null;
+  const fulfillment = productItem.fulfillment && typeof productItem.fulfillment === 'object' ? productItem.fulfillment : {};
+  const available = fulfillment.curbside === true || fulfillment.delivery === true || fulfillment.inStore === true;
+  const method = fulfillment.curbside ? 'Pickup' : fulfillment.delivery ? 'Delivery' : 'Shelf';
+  const availableLabel = fulfillment.curbside ? 'Pickup availability returned by Kroger'
+    : fulfillment.delivery ? 'Delivery availability returned by Kroger'
+      : fulfillment.inStore ? 'In-store availability returned by Kroger' : 'Availability not provided by Kroger';
+  return { score:ranking.score, exactUpc:ranking.exactUpc, lineId:item.id, retailer:'Kroger', retailerId:'kroger',
+    storeKey:'kroger:' + store.id, store, method, offerId:productItem.itemId, productId:product.productId,
+    name:product.name, brand:product.brand ?? '', upc:product.upc ?? '', size:productItem.size,
+    package:ranking.package, priceCents, regularPriceCents:cents(productItem.regular), available,
+    availabilityStatus:availableLabel, currency:'USD', maxPacks:packs, retrievedAt:product.retrievedAt,
+    source:'Kroger Products API', unitPriceDisplay:'$' + (priceCents / ranking.package.qty / 100).toFixed(2)
+      + ' per ' + ranking.package.unit };
+}
+
+async function krogerStore(locationId) {
+  if (!/^\d{8}$/.test(locationId ?? '')) throw fault(400, 'Choose a Kroger store.');
+  const data = await krogerRequest('/locations/' + locationId, { token: await tokenForApp() });
+  const row = data?.data;
+  if (!row || row.locationId !== locationId || !row.name) throw fault(502, 'Kroger returned an invalid store.');
+  return { id:row.locationId, name:row.name,
+    address:[row.address?.addressLine1,row.address?.city,row.address?.state,row.address?.zipCode].filter(Boolean).join(', '),
+    zip:row.address?.zipCode ?? '' };
+}
+
+export async function krogerBasket(items, locationId) {
+  if (!Array.isArray(items) || !items.length || items.length > 30) throw fault(400, 'Choose between 1 and 30 grocery items.');
+  const store = await krogerStore(locationId);
+  const offers = [], coverage = {};
+  for (let start = 0; start < items.length; start += 4) {
+    const group = items.slice(start, start + 4);
+    const results = await Promise.allSettled(group.map(item => krogerProducts(item.upc || [item.brand,item.name].filter(Boolean).join(' '), locationId)));
+    for (let index = 0; index < group.length; index++) {
+      const item = group[index], result = results[index];
+      if (result.status !== 'fulfilled') {
+        coverage[item.id] = 'Kroger could not check this item. Try it again.';
+        continue;
+      }
+      const candidates = result.value.flatMap(product => product.items.map(productItem => basketCandidate(item, product, productItem, store)).filter(Boolean))
+        .sort((a, b) => b.score - a.score || a.priceCents - b.priceCents).slice(0, 3);
+      offers.push(...candidates);
+      coverage[item.id] = candidates.length ? candidates.length + ' Kroger match' + (candidates.length === 1 ? '' : 'es') + ' found'
+        : 'No package-compatible Kroger price was returned.';
+    }
+  }
+  return { store, offers, coverage, verifiedCrossRetailer:false,
+    summary:offers.length ? 'Kroger returned current store product matches for review' : 'Kroger returned no package-compatible matches' };
 }
 
 function encrypt(value, member) {

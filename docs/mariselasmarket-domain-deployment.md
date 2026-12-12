@@ -2,7 +2,7 @@
 
 Status: live on the dedicated Cloudflare tunnel. The Compass Ultra DNS migration was canceled. Do not change `compassultra.com`, its Vercel site or Auth0 configuration, or any CheetahLab or Pulse infrastructure.
 
-The Cloudflare zone is on the **Free Website** plan and uses `bailey.ns.cloudflare.com` and `merlin.ns.cloudflare.com`. Its apex CNAME targets the dedicated `mariselas-market-cheetahcloud` tunnel. The tunnel token remains private on CheetahCloud. The new domain had no mailboxes or forwarding aliases. CheetahCloud app 5 has `MARKET_ORIGIN=https://mariselasmarket.com` in its running container. Public HTTPS and signed-out household denial were verified. The hosted desktop and mobile browser check passed for guest planning, household registration and sync, OCR, and the offline PWA.
+The Cloudflare zone is on the **Free Website** plan and uses `bailey.ns.cloudflare.com` and `merlin.ns.cloudflare.com`. Its apex CNAME targets the dedicated `mariselas-market-cheetahcloud` tunnel. The tunnel token remains private on CheetahCloud. The new domain had no mailboxes or forwarding aliases. CheetahCloud app 5 has `MARKET_ORIGIN=https://mariselasmarket.com` in its running container. Public HTTPS and signed-out household denial were verified. The hosted desktop and mobile browser check passed for guest planning, household registration and sync, OCR, and offline recovery without requiring installation.
 
 ## Baseline (11 December 2026)
 

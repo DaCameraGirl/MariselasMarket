@@ -7,7 +7,7 @@ import { importRecipeLink, recipeLinksAvailable } from './recipe-import.mjs';
 import { discoverDining, quoteDining, restaurantStatus, releaseCheckout, cuisines } from './restaurants.mjs';
 import { startRestaurantLink, completeRestaurantLink, restaurantAccountLinks, unlinkRestaurant } from './restaurant-oauth.mjs';
 import { krogerStatus, krogerStores, krogerProducts, startKrogerLink, completeKrogerLink,
-  krogerLinked, addToKrogerCart, unlinkKroger } from './kroger.mjs';
+  krogerLinked, addToKrogerCart, unlinkKroger, krogerBasket } from './kroger.mjs';
 import { accountInfo, authenticate, guestAccess, logout, privateMode, session, updateAccount,
   familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
@@ -226,6 +226,11 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         if (req.method === 'GET' && url.pathname === '/api/kroger/products') {
           return reply(res, 200, { products: await withProviderLimit(req, () =>
             krogerProducts(url.searchParams.get('term'), url.searchParams.get('locationId'))) });
+        }
+        if (req.method === 'POST' && url.pathname === '/api/kroger/basket') {
+          const body = await readJson(req);
+          const items = prepareItems(body);
+          return reply(res, 200, await withProviderLimit(req, () => krogerBasket(items, body.locationId)));
         }
         if (!user) throw new HttpError(401, 'Sign in before linking a Kroger cart.');
         if (req.method === 'POST' && url.pathname === '/api/kroger/link') {
