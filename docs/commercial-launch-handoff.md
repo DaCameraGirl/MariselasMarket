@@ -1,6 +1,6 @@
 # Marisela's Market commercial launch checkpoint
 
-As of 11 December 2026, `https://mariselasmarket.com` is healthy on CheetahCloud deployment 16 from commit `f4ea459`. The dedicated Cloudflare tunnel remains in place. A Market-only loopback origin bridge tracks the current CheetahCloud app port, so a temporary Cloudflare API token is no longer needed.
+As of 12 December 2026, `https://mariselasmarket.com` is healthy on CheetahCloud deployment 17 from commit `f986ad4`. The dedicated Cloudflare tunnel remains in place. A Market-only loopback origin bridge tracks the current CheetahCloud app port, so a temporary Cloudflare API token is no longer needed.
 
 ## Verified live
 
@@ -9,8 +9,16 @@ As of 11 December 2026, `https://mariselasmarket.com` is healthy on CheetahCloud
 - `https://mariselasmarket.com/privacy` and `https://mariselasmarket.com/delete-account`: live. Signed-out `/owner/revenue` and `/api/owner/revenue` return 403.
 - The private hourly sync checks all nine Rakuten applications, three active partnerships, active opted-in offers, coupons, product links, dates, title date claims, and duplicate listings. Six pending partners remain unpublished. Contradictory dates are recorded in the private quarantine and not published. The Events API most recently returned zero recent events; this is not a commission or payout figure.
 - Rakuten postback is active for SID 4790810. The receiver returned HTTP 204 on three live probes below the documented 400 ms timeout. Health probes created no transaction rows. The hourly Events API poll is a fallback because Rakuten does not retry failed postbacks.
-- Walmart signed affiliate search and Kroger authentication, store discovery, product search and store-price presence passed. Walmart localized OPD quotes, Kroger shopper cart and Walgreens product pricing remain gated by separate approval and credentials.
+- Walmart signed affiliate search passed. Kroger authentication, store discovery, product search and store-price presence are active; the live dashboard now reports those capabilities instead of treating Kroger developer access as an unconfigured comparison adapter. A shopper can carry an exact Kroger API product into the household grocery list with its UPC, package, store, source and retrieval time. Walmart localized OPD quotes, Kroger shopper cart and Walgreens product pricing remain gated by their specific additional capabilities.
 - Local checks passed: 30 Node tests, 26 Python tests, marketplace phone/desktop browser checks, hosted marketplace checks, and desktop/phone PWA checks for guest planning, account upgrade, OCR and offline use.
+
+## Active commercial providers
+
+- Rakuten Advertising: active postback and Events API access; three active opted-in advertiser offers for Waterdrop Filter, Keeper Security and Taobao. Current checks returned 12 Waterdrop coupons and one Keeper coupon. Waterdrop Product Search returns authorized USD catalog content and first-party cached product images. Taobao currently has no publishable catalog entries from the approved searches.
+- Walmart: signed production affiliate search is active and verified. This does not include Walmart OPD localized store quotes or Sam's Club.
+- Kroger: developer authentication, nearby-store lookup, store product search and store-price presence are active and verified. Shopper cart writes remain disabled until the separately required shopper OAuth/cart capability is enabled.
+
+Affiliate catalog prices remain separate from BasketScout's localized comparison rankings. Kroger-only prices remain identified as Kroger API results and are not retained as cross-retailer price history.
 
 ## Work still open
 
