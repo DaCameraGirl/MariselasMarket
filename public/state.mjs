@@ -64,9 +64,9 @@ export const getWeek = key => state.weeks[key] ??= emptyWeek();
 export function pendingMeals(week) {
   return week.meals.filter(meal => !meal.restaurant && !meal.leftover && (!meal.ingredients.length || meal.review));
 }
-export function listFor(week) {
+export function listFor(week, servings = state.household.size) {
   return groceryList(week.meals.filter(meal => !meal.review && !meal.restaurant)
-    .map(meal => ({ ...meal, servings: meal.servings ?? state.household.size })),
+    .map(meal => ({ ...meal, servings: meal.servings ?? servings })),
   state.pantry.filter(item => !item.expiration || item.expiration >= dateKey(new Date())), [...week.manual, ...state.recurring])
     .map(item => {
       const override = Object.hasOwn(week.overrides, item.id) ? week.overrides[item.id] : null;

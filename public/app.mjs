@@ -1,12 +1,12 @@
-import { days, slots, units, categories, tidy, round, keyText, groceryList } from './domain.mjs';
+import { days, slots, units, categories, tidy, round, keyText, groceryList, itemKey, planningServings } from './domain.mjs';
 import * as restaurantView from './restaurant-view.mjs';
 import { interpretMenu } from './recipes.mjs';
-import { state, persist, hasStorageIssue, addDays, dateKey, monday, library, emptyWeek, getWeek, listFor, replaceState, guestState, hasGuestData } from './state.mjs';
+import { state, persist, hasStorageIssue, addDays, dateKey, parseDate, monday, library, emptyWeek, getWeek, listFor, replaceState, guestState, hasGuestData } from './state.mjs';
 import { gtinKey, buyLine } from './pricing.mjs';
 import { extractReceipt } from './receipt.mjs';
 import { extractPhoto, scanBarcode } from './media.mjs';
 import { importRecipeText, parseIngredientText, menuRequest, suggestMenu } from './meal-tools.mjs';
-import { storageAreas } from './pantry-tools.mjs';
+import { storageAreas, useFirstIngredients, replenishmentSuggestions } from './pantry-tools.mjs';
 import { hasOffline, saveOffline, loadOffline, removeOffline } from './offline.mjs';
 import * as extraView from './expansion-view.mjs';
 import { ledger, validDate, centsFromField } from './household.mjs';
@@ -37,6 +37,7 @@ let integrationData = null;
 let integrationsError = '';
 let receiptDay = dateKey(new Date());
 let weekKey = monday();
+let monthKey = dateKey(new Date()).slice(0,7)+'-01';
 let recipeFilter = '';
 let favoritesOnly = false;
 const recommendationCache = new Map();
@@ -49,7 +50,8 @@ let market = {
 const route = () => routes.has(location.hash.slice(1)) ? location.hash.slice(1) : 'home';
 const id = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 const currentWeek = () => getWeek(weekKey);
-const currentList = () => listFor(currentWeek());
+const mealServings = () => planningServings(state.household.size,family);
+const currentList = () => listFor(currentWeek(),mealServings());
 const unchecked = () => currentList().filter(item => !currentWeek().checked[item.id]);
 const asNumber = (data, field) => Number(data.get(field));
 const checked = (condition) => condition ? ' checked' : '';
@@ -67,11 +69,11 @@ function report(message) {
 function render() {
   const destination = route();
   const week = currentWeek();
-  const list = listFor(week);
+  const list = listFor(week,mealServings());
   const content = {
-    home: () => view.home(weekKey, week, list),
-    planner: () => view.planner(weekKey, week, account),
-    recipes: () => view.recipePage(recipeFilter, favoritesOnly),
+    home: () => view.home(weekKey, week, list,mealServings()),
+    planner: () => view.planner(weekKey, week, account,mealServings()),
+    recipes: () => view.recipePage(recipeFilter, favoritesOnly,mealServings()),
     grocery: () => view.grocery(weekKey, week, list, account),
     pantry: () => view.pantry(extraView.pantryDetails()),
     basket: () => view.basket(list, { ...market, checked: week.checked, targetBudget: week.targetBudget }) + krogerPanel(),
@@ -181,6 +183,10 @@ function activateAccount(info) {
   Object.assign(kroger,{status:null,stores:[],storeId:'',products:[],term:'',error:'',pricing:false});
   restoreKrogerStore();
   family = [];
+  if(account.email){
+    const email=account.email;
+    void api('family/members').then(result=>{if(account.email===email){family=result.members;render();}}).catch(()=>{});
+  }
   invalidatePrices();
   render();
 }
@@ -314,13 +320,15 @@ function editStock(type, itemId, draft = null) {
   const details = type === 'pantry' ? '<div class="form-grid">' + select('Storage area', 'storage', storageAreas, item?.storage ?? 'Pantry')
     + field('Package label date', 'expiration', item?.expiration ?? '', 'type="date"')
     + field('Low stock threshold', 'lowStock', item?.lowStock ?? '', 'type="number" min="0" step="any"')
+    + field('Quantity to add when low', 'reorderQty', item?.reorderQty ?? '', 'type="number" min=".001" max="100000" step="any"')
     + field('Lot or batch number', 'lot', item?.lot ?? '', 'maxlength="60"') + '</div>' : '';
   editor((item ? 'Edit ' : 'Add ') + label, stockFields(item ?? draft ?? { unit: type === 'pantry' ? 'each' : 'pack' }) + details
     + '<details><summary>Scan a product barcode</summary>' + photoInputs('barcode') + '</details>', item ? 'Save item' : 'Add item', data => {
     const updated = readStock(data);
     if (!item && draft?.source) updated.source = structuredClone(draft.source);
     if (type === 'pantry') Object.assign(updated, { storage: data.get('storage'), expiration: data.get('expiration') || null,
-      lowStock: data.get('lowStock') === '' ? null : Number(data.get('lowStock')), lot: tidy(data.get('lot')) });
+      lowStock: data.get('lowStock') === '' ? null : Number(data.get('lowStock')),
+      reorderQty: data.get('reorderQty') === '' ? null : Number(data.get('reorderQty')), lot: tidy(data.get('lot')) });
     if (item && type === 'grocery') week.overrides[item.id] = updated;
     else if (item) Object.assign(item, updated);
     else list.push({ ...updated, id: id() });
@@ -368,7 +376,7 @@ function recipeFields(recipe, showSlot = true) {
 }
 function mealFrom(recipe, day, slot, name, leftover = false) {
   return { id: id(), day, slot, name: recipe?.name ?? name, recipeId: recipe?.id ?? null,
-    servings: null, baseServings: recipe?.baseServings ?? state.household.size,
+    servings: null, baseServings: recipe?.baseServings ?? mealServings(),
     ingredients: structuredClone(recipe?.ingredients ?? []), instructions: recipe?.instructions ?? '',
     minutes: recipe?.minutes ?? null, complexity: recipe?.complexity ?? 'Simple',
     allergens: recipe?.allergens ?? [], dietary: recipe?.dietary ?? [],
@@ -384,7 +392,7 @@ function editMeal(meal) {
   editor(existing ? 'Edit meal' : 'Add meal',
     (warnings.length ? '<p class="info warn">Check ' + html(warnings.join(', ')) + ' and review ingredient labels.</p>' : '')
     + '<div class="form-grid">' + select('Day', 'day', days, days[meal.day])
-    + field('Servings for this meal', 'servings', meal.servings ?? '', 'type="number" min="1" max="100" placeholder="Household settings"') + '</div>'
+    + field('Servings for this meal', 'servings', meal.servings ?? '', 'type="number" min=".25" max="100" step=".25" placeholder="Household portion plan"') + '</div>'
     + recipeFields(meal) + check('Use leftovers without adding ingredients to the list', 'leftover', meal.leftover)
     + '<label>Leftover source<select name="source"><option value="">Unspecified</option>' + sources + '</select></label>',
     'Save meal', data => {
@@ -428,7 +436,7 @@ function showRecipe(recipe) {
   const risk = view.conflicts(recipe);
   editor(recipe.name, (risk.length ? '<p class="info warn">Review ' + html(risk.join(', ')) + ' and check ingredient labels.</p>' : '')
     + '<ul class="row-list">' + recipe.ingredients.map(item => '<li class="list-row"><span class="detail">' + html(item.name)
-      + '</span><span>' + html(round(item.qty * state.household.size / recipe.baseServings)) + ' ' + html(item.unit) + '</span></li>').join('')
+      + '</span><span>' + html(round(item.qty * mealServings() / recipe.baseServings)) + ' ' + html(item.unit) + '</span></li>').join('')
     + '</ul><h3>Preparation</h3><p>' + html(recipe.instructions || 'No preparation instructions saved.') + '</p>'
     + select('Add to day', 'day', days, days[0]), 'Add to meal plan', data => {
       editMeal(mealFrom(recipe, days.indexOf(data.get('day')), recipe.slot, recipe.name));
@@ -861,15 +869,19 @@ function useRecipeLink() {
       unresolved: imported.ingredientText.filter(line=>!parseIngredientText(line)) });
   });
 }
-function generateMenu() {
-  editor('Suggest my week', textBox('Household request','request','Plan dinners and school lunches for '+state.household.size+' people using what is already in my pantry.',
+function generateMenu(prefill='') {
+  if(typeof prefill!=='string')prefill='';
+  editor('Suggest my week', textBox('Household request','request',prefill||'Plan dinners and school lunches for '+mealServings()+' portions using what is already in my pantry.',
     'rows="4" required maxlength="600"') + '<p class="muted micro">Mention a budget, meal types, prep time, pantry ingredients, leftovers or an occasion. Only a complete verified checkout can validate affordability.</p>',
   'Review suggestions', data => {
-    const constraints = menuRequest(data.get('request'), state.household);
+    const constraints = menuRequest(data.get('request'), { ...state.household,size:mealServings() });
     const deals = new Set((promotionData?.promotions ?? []).filter(row=>Date.parse(row.expires)>Date.now()).map(row=>keyText(row.product)));
-    const rows = suggestMenu(library(), state.pantry, constraints, dateKey(new Date()), {
+    const today=dateKey(new Date());
+    const priorityNames=new Set(useFirstIngredients(state.pantry,today).map(item=>keyText(item.name)));
+    const rows = suggestMenu(library(), state.pantry, constraints, today, {
       acceptable: recipe => view.conflicts(recipe).length === 0,
       deals,
+      priorityNames,
     });
     if (!rows.length) throw new Error('No recipe matched the constraints. Adjust the time or household preferences.');
     const draft = [];
@@ -893,6 +905,33 @@ function generateMenu() {
     }, btn('Price suggested menu', 'price-menu-draft','small'));
   });
 }
+function planUseFirst() {
+  const items=useFirstIngredients(state.pantry,dateKey(new Date()));
+  location.hash='#planner';
+  generateMenu('Plan dinners for '+mealServings()+' portions using pantry ingredients first, especially '+items.map(item=>item.name).join(', ')+'. Include leftovers.');
+}
+function replenishPantry() {
+  const suggestions=replenishmentSuggestions(state.pantry,state.consumption,dateKey(new Date()));
+  let added=0;
+  for(const {item,qty} of suggestions){
+    const row={name:item.name,qty,unit:item.unit,category:item.category,brand:item.brand??'',size:item.size??'',generic:item.generic!==false,
+      upc:item.upc??'',matchMode:item.matchMode??'review-equivalents'};
+    const key=itemKey(row), existing=currentWeek().manual.find(entry=>itemKey(entry)===key);
+    if(existing)existing.qty=round(existing.qty+qty); else currentWeek().manual.push({...row,id:id()});
+    added++;
+  }
+  if(!added)throw new Error('Set a low-stock threshold and replenishment quantity on a pantry item first.');
+  save(); report(added+' low-stock item'+(added===1?'':'s')+' added to this week’s grocery list.');
+}
+function showMonth(reset=true) {
+  if(reset)monthKey=weekKey.slice(0,7)+'-01';
+  dialog('Monthly meal calendar',view.monthPlanner(monthKey));
+}
+function changeMonth(offset) {
+  const date=parseDate(monthKey); date.setMonth(date.getMonth()+offset,1); monthKey=dateKey(date);
+  showMonth(false);
+}
+function openMonthDay(key){weekChange(monday(parseDate(key)));modal.close();}
 async function priceMenuDraft() {
   if(!menuDraftQuote)return;
   if(!state.location){ report('Set your shopping ZIP before pricing this menu.'); return; }
@@ -1551,6 +1590,7 @@ const handlers = {
     state.priceNotes=state.priceNotes.filter(note=>note.id!==data.id); save({priced:false});
   }),
   'bulk-settings':bulkSettings,'pantry-use':data=>pantryUse(state.pantry.find(row=>row.id===data.id)),
+  'pantry-plan':planUseFirst,'pantry-replenish':replenishPantry,
   'receipt-photo':()=>imageEntry('Scan receipt','receipt','Use a clear photo of the entire receipt. The image is processed locally and is discarded when you close this page.'),
   'recipe-import':recipeImport,
   'recipe-paste':()=>editor('Paste recipe text',textBox('Recipe text','raw','','rows="10" required maxlength="36000"'),
@@ -1585,6 +1625,8 @@ const handlers = {
   location: editLocation, gps: (_, button) => gps(button), household, optimizer, menu: menuEntry,
   previous: () => weekChange(addDays(weekKey, -7)), current: () => weekChange(monday()),
   next: () => weekChange(addDays(weekKey, 7)), duplicate,
+  'month-view':()=>showMonth(),'month-previous':()=>changeMonth(-1),'month-current':()=>{monthKey=dateKey(new Date()).slice(0,7)+'-01';showMonth(false);},
+  'month-next':()=>changeMonth(1),'month-day':data=>openMonthDay(data.date),
   'example-menu': data => { modal.querySelector('textarea[name=menu]').value = data.menu; },
   'meal-add': data => chooseMeal(Number(data.day), data.slot),
   'meal-edit': data => {
@@ -1637,7 +1679,7 @@ for (const type of ['grocery', 'recurring', 'pantry']) {
 const writeActions=new Set(['location','household','optimizer','menu','duplicate','meal-add','meal-edit','meal-remove','recipe-add',
   'recipe-edit','recipe-remove','recipe-import','recipe-paste','recipe-photo','recipe-link','favorite','stock-remove','restore-items',
   'save-list','saved-add','saved-delete','store-favorite','edit-budget','receipt-add','receipt-edit','receipt-photo',
-  'receipt-remove','assign-shopper','resolve-request','suggest-menu','menu-save','menu-delete','menu-apply','pantry-use',
+  'receipt-remove','assign-shopper','resolve-request','suggest-menu','menu-save','menu-delete','menu-apply','pantry-use','pantry-replenish',
   'watch-add','watch-edit','watch-remove','watch-auto','clip-coupon','bulk-settings','restaurant-plan','restaurant-from-quote',
   'price-note-add','price-note-remove','kroger-store',
   'dining-favorite','dining-unfavorite','dining-record','meal-cost-compare','meal-cost-plan','meal-cost-clear']);

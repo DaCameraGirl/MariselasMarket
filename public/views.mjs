@@ -38,7 +38,7 @@ function tile(icon, name, description, route) {
     + '<span class="tile-content"><strong>' + html(name) + '</strong><small>' + html(description) + '</small></span><span aria-hidden="true">→</span></a>';
 }
 
-export function home(weekKey, week, list) {
+export function home(weekKey, week, list,portions=state.household.size) {
   const upcoming = days.flatMap((day, index) => {
     const found = week.meals.filter(meal => meal.day === index && meal.slot === 'Dinner');
     return found.length ? ['<li><b>' + day + '</b><span>' + found.map(meal => html(meal.name)).join(', ') + '</span></li>'] : [];
@@ -53,20 +53,23 @@ export function home(weekKey, week, list) {
     + tile('⌕', 'BasketScout', 'Find verified prices from connected local retailers.', 'basket')
     + tile('◇', 'Cook or Order', 'Compare recipe costs with nearby pickup and delivery.', 'cook-order')
     + '</div></section><aside class="panel"><span class="eyebrow">' + html(weekLabel(weekKey)) + '</span><h2>' + html(state.household.name || 'Family table') + '</h2>'
-    + '<div class="counts"><span class="pill">' + state.household.size + ' people</span><span class="pill">' + week.meals.length + ' planned meals</span></div>'
+    + '<div class="counts"><span class="pill">' + state.household.size + ' people</span>'
+    + (portions!==state.household.size?'<span class="pill">'+html(portions)+' planned portions</span>':'')
+    + '<span class="pill">' + week.meals.length + ' planned meals</span></div>'
     + (upcoming.length ? '<ul class="week-peek">' + upcoming.join('') + '</ul>' : '<p class="muted micro">Your planned dinners will appear here.</p>')
     + '<div class="place-row"><strong>Shopping location</strong><p class="muted">' + html(placeLabel()) + '</p><div class="actions">'
     + btn(state.location ? 'Change location' : 'Set ZIP code', 'location', 'small soft') + btn('Household settings', 'household', 'small quiet')
     + '</div></div></aside></div>';
 }
 
-export function planner(weekKey, week, account = {}) {
+export function planner(weekKey, week, account = {},portions=state.household.size) {
   const review = pendingMeals(week);
   return heading('Meal planner', 'Plan breakfast, lunch, school lunches, dinner and snacks.',
     btn('Enter your menu', 'menu', 'primary') + btn('Suggest my week','suggest-menu') + btn('Reusable menus','menu-templates')
-      + (account.email ? btn('Meal requests','meal-request') : '') + btn('Household settings', 'household')
+      + (account.email ? btn('Meal requests','meal-request') : '') + btn('Month view','month-view') + btn('Household settings', 'household')
       + link('Cook or Order','cook-order'))
-    + '<section class="panel"><div class="strip"><div><span class="eyebrow">Week of</span><h2>' + html(weekLabel(weekKey)) + '</h2></div>'
+    + '<section class="panel"><div class="strip"><div><span class="eyebrow">Week of</span><h2>' + html(weekLabel(weekKey)) + '</h2>'
+    + '<p class="muted micro">Default recipe scale: '+html(portions)+' portions</p></div>'
     + '<div class="actions">' + btn('Previous', 'previous', 'small') + btn('This week', 'current', 'small')
     + btn('Next', 'next', 'small') + btn('Duplicate week', 'duplicate', 'small') + '</div></div>'
     + (review.length ? '<p class="info warn">' + review.length + ' meals need ingredient review before they can add groceries. Open the highlighted meals to edit them.</p>' : '')
@@ -85,7 +88,26 @@ export function planner(weekKey, week, account = {}) {
     }).join('') + '</div></section>';
 }
 
-export function recipePage(filter, favoritesOnly) {
+export function monthPlanner(monthKey) {
+  const month=parseDate(monthKey), offset=(month.getDay()+6)%7, start=addDays(monthKey,-offset);
+  const meals=new Map();
+  for(const [weekKey,week] of Object.entries(state.weeks)) for(const meal of week.meals){
+    const key=addDays(weekKey,meal.day), rows=meals.get(key)??[]; rows.push(meal); meals.set(key,rows);
+  }
+  const monthName=month.toLocaleDateString('en-US',{month:'long',year:'numeric'});
+  return '<div class="month-toolbar"><div><p class="eyebrow">Monthly meal calendar</p><h2>'+html(monthName)+'</h2></div><div class="actions">'
+    +btn('Previous month','month-previous','small')+btn('This month','month-current','small')+btn('Next month','month-next','small')+'</div></div>'
+    +'<div class="month-weekdays" aria-hidden="true">'+days.map(day=>'<span>'+html(day.slice(0,3))+'</span>').join('')+'</div>'
+    +'<div class="month-calendar">'+Array.from({length:42},(_,index)=>{
+      const key=addDays(start,index), rows=meals.get(key)??[], outside=key.slice(0,7)!==monthKey.slice(0,7);
+      return '<button type="button" class="month-day '+(outside?'outside ':'')+(key===dateKey(new Date())?'today':'')+'" data-action="month-day" data-date="'+html(key)
+        +'" aria-label="Open week containing '+html(parseDate(key).toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'}))+'"><strong>'
+        +Number(key.slice(8))+'</strong>'+rows.slice(0,3).map(meal=>'<span>'+html(meal.slot+': '+meal.name)+'</span>').join('')
+        +(rows.length>3?'<small>+'+(rows.length-3)+' more</small>':'')+'</button>';
+    }).join('')+'</div><p class="muted micro month-help">Choose a date to open its planning week.</p>';
+}
+
+export function recipePage(filter, favoritesOnly,portions=state.household.size) {
   const all = library().filter(recipe => (!favoritesOnly || state.favorites.includes(recipe.id)) && (!filter || recipe.slot === filter));
   return heading('Recipes', 'Browse meal templates or add a family favorite.',
     btn('Create recipe', 'recipe-add', 'primary') + btn('Import recipe','recipe-import'))
@@ -96,7 +118,7 @@ export function recipePage(filter, favoritesOnly) {
       const favorite = state.favorites.includes(recipe.id);
       const risks = conflicts(recipe);
       return '<article class="recipe-card"><span class="eyebrow">' + html(recipe.slot) + '</span><h3>' + html(recipe.name) + '</h3>'
-        + '<p class="micro muted">' + (recipe.minutes ? recipe.minutes + ' min · ' : '') + html(recipe.complexity ?? 'Simple') + ' · Scales to ' + state.household.size + ' servings</p>'
+        + '<p class="micro muted">' + (recipe.minutes ? recipe.minutes + ' min · ' : '') + html(recipe.complexity ?? 'Simple') + ' · Scales to ' + html(portions) + ' portions</p>'
         + (risks.length ? '<p class="pill warn">Review ' + html(risks.join(', ')) + '</p>' : '')
         + '<div class="actions">' + btn('View recipe', 'recipe-view', 'small soft', attr('id', recipe.id))
         + btn(favorite ? '♥ Saved' : '♡ Favorite', 'favorite', 'small quiet', attr('id', recipe.id) + ' aria-pressed="' + favorite + '"')

@@ -17,3 +17,14 @@ export function pantryWarnings(items, usage, today) {
       low: Number.isFinite(item.lowStock) && item.qty <= item.lowStock, restock };
   });
 }
+
+export function useFirstIngredients(items,today,days=5) {
+  const through=addDays(today,days);
+  return items.filter(item=>validDate(item.expiration)&&item.expiration>=today&&item.expiration<=through&&item.qty>0)
+    .sort((a,b)=>a.expiration.localeCompare(b.expiration)||a.name.localeCompare(b.name));
+}
+
+export function replenishmentSuggestions(items,usage,today) {
+  return pantryWarnings(items,usage,today).filter(row=>row.low&&Number.isFinite(row.item.reorderQty)&&row.item.reorderQty>0)
+    .map(row=>({item:row.item,qty:row.item.reorderQty,reason:'At or below '+row.item.lowStock+' '+row.item.unit}));
+}

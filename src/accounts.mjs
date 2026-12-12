@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { db, prepareStatement } from './database.mjs';
-import { groceryList } from '../public/domain.mjs';
+import { groceryList, planningServings } from '../public/domain.mjs';
 
 const scryptAsync = promisify(scrypt);
 const derive = (password, salt, keyLength) => scryptAsync(password, salt, keyLength, { N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024 });
@@ -118,10 +118,17 @@ const stockSource = x => x === undefined || object(x) && text(x.provider) && x.p
   && text(x.retrievedAt) && Number.isFinite(Date.parse(x.retrievedAt));
 const stock = x => object(x) && text(x.name) && text(x.unit) && text(x.category) && Number.isFinite(x.qty) && x.qty >= 0
   && stockSource(x.source);
+const pantryStock = x => stock(x)
+  && (x.storage === undefined || ['Pantry','Refrigerator','Freezer','Other'].includes(x.storage))
+  && (x.expiration == null || dateKey(x.expiration))
+  && (x.lowStock == null || Number.isFinite(x.lowStock) && x.lowStock >= 0)
+  && (x.reorderQty == null || Number.isFinite(x.reorderQty) && x.reorderQty > 0 && x.reorderQty <= 100000)
+  && (x.lot === undefined || text(x.lot) && x.lot.length <= 60);
 const recipe = x => object(x) && text(x.id) && text(x.name) && text(x.slot) && Number.isFinite(x.baseServings)
   && x.baseServings > 0 && list(x.ingredients, stock)
   && (x.allergens === undefined || list(x.allergens, text)) && (x.dietary === undefined || list(x.dietary, text));
-const meal = x => recipe(x) && Number.isInteger(x.day) && x.day >= 0 && x.day < 7;
+const meal = x => recipe(x) && Number.isInteger(x.day) && x.day >= 0 && x.day < 7
+  && (x.servings == null || Number.isFinite(x.servings) && x.servings >= .25 && x.servings <= 100);
 const optionalList = (x, check) => x === undefined || list(x, check);
 const retailerStores = x => x === undefined || object(x) && Object.keys(x).length <= 20
   && Object.entries(x).every(([provider, store]) => /^[a-z0-9-]{1,40}$/.test(provider)
@@ -146,7 +153,7 @@ function safeDocument(data) {
       && (week.assignments === undefined || object(week.assignments) && Object.entries(week.assignments).length <= 2000
         && Object.entries(week.assignments).every(([id,email]) => text(id) && id.length <= 500
           && text(email) && email.length <= 254)))
-    && list(data.pantry, stock) && list(data.recurring, stock) && list(data.favorites, text) && list(data.preferred, text)
+    && list(data.pantry, pantryStock) && list(data.recurring, stock) && list(data.favorites, text) && list(data.preferred, text)
     && retailerStores(data.retailerStores)
     && list(data.saved, x => object(x) && text(x.name) && list(x.items, stock) && object(x.checked))
     && list(data.custom, recipe)
@@ -265,10 +272,12 @@ export function sharedChecklist(current, body) {
   if (current.role === 'viewer') throw err(403, 'Viewers cannot check shopping items.');
   if (!dateKey(body.week) || !text(body.id) || !body.id || body.id.length > 500 || !body.id.includes('|')
     || typeof body.checked !== 'boolean') throw err(400, 'The checklist change is invalid.');
+  const members=familyMembers(current);
   return patchFamily(current, document => {
     const week = document.weeks[body.week];
     if (!week) throw err(404, 'The shared shopping week is not saved yet.');
-    const meals = week.meals.filter(meal=>!meal.review).map(meal=>({...meal,servings:meal.servings ?? document.household.size}));
+    const servings=planningServings(document.household.size,members);
+    const meals = week.meals.filter(meal=>!meal.review).map(meal=>({...meal,servings:meal.servings ?? servings}));
     const today = new Date().toISOString().slice(0,10);
     const items = groceryList(meals.filter(meal=>!meal.restaurant), document.pantry.filter(item=>!item.expiration||item.expiration>=today),
       [...week.manual, ...document.recurring]);
@@ -329,10 +338,10 @@ export function exportHouseholdData(current) {
   return { exportedAt:new Date().toISOString(), version:owner.version, household:owner.household?JSON.parse(owner.household):null,
     members:familyMembers(current).map(({self,...member})=>member), activity:householdActivity(current) };
 }
-function sharedItems(document,weekKey) {
+function sharedItems(document,weekKey,servings=document.household.size) {
   const week=document.weeks?.[weekKey];
   if(!week) throw err(404,'This shared grocery list is no longer available.');
-  const meals=week.meals.filter(meal=>!meal.review).map(meal=>({...meal,servings:meal.servings??document.household.size}));
+  const meals=week.meals.filter(meal=>!meal.review).map(meal=>({...meal,servings:meal.servings??servings}));
   const today=new Date().toISOString().slice(0,10);
   return groceryList(meals.filter(meal=>!meal.restaurant),document.pantry.filter(item=>!item.expiration||item.expiration>=today),
     [...week.manual,...document.recurring]).map(item=>({name:item.name,qty:item.qty,unit:item.unit,category:item.category,checked:Boolean(week.checked[item.id])}));
@@ -341,7 +350,8 @@ export function createListShare(current,body) {
   if(!editableRoles.has(current.role)||!dateKey(body.week)) throw err(403,'Your household role cannot share this grocery list.');
   const latest=db.prepare('SELECT household FROM members WHERE id=?').get(current.ownerId);
   if(!latest?.household) throw err(409,'Save the household before sharing a list.');
-  sharedItems(JSON.parse(latest.household),body.week);
+  const document=JSON.parse(latest.household);
+  sharedItems(document,body.week,planningServings(document.household.size,familyMembers(current)));
   const hours=[1,24,168].includes(Number(body.hours))?Number(body.hours):24;
   db.prepare('DELETE FROM family_list_shares WHERE owner=? AND expires<=?').run(current.ownerId,Date.now());
   if(db.prepare('SELECT count(*) total FROM family_list_shares WHERE owner=? AND revoked=0').get(current.ownerId).total>=50) {
@@ -365,11 +375,17 @@ export function revokeListShare(current,id) {
 }
 export function openListShare(token) {
   if(!text(token)||!/^[-\w]{43}$/.test(token)) return null;
-  const row=db.prepare(`SELECT family_list_shares.week,members.household FROM family_list_shares JOIN members ON members.id=owner
+  const row=db.prepare(`SELECT family_list_shares.week,members.id owner,members.household FROM family_list_shares JOIN members ON members.id=owner
     WHERE hash=? AND revoked=0 AND expires>?`).get(hash(token),Date.now());
   if(!row?.household) return null;
   const document=JSON.parse(row.household);
-  return {week:row.week,household:cleanText(document.household?.name,80)||'Shared household',items:sharedItems(document,row.week)};
+  const profiles=db.prepare(`SELECT members.email,member_profiles.display_name,member_profiles.portion FROM members
+    LEFT JOIN member_profiles ON member_profiles.member=members.id WHERE members.id=? UNION ALL
+    SELECT members.email,member_profiles.display_name,member_profiles.portion FROM family_links JOIN members ON members.id=family_links.member
+    LEFT JOIN member_profiles ON member_profiles.member=members.id WHERE family_links.owner=?`).all(row.owner,row.owner)
+    .map(member=>({profile:profile(member)}));
+  return {week:row.week,household:cleanText(document.household?.name,80)||'Shared household',
+    items:sharedItems(document,row.week,planningServings(document.household.size,profiles))};
 }
 function removeMemberData(ownerId,email) {
   const latest=db.prepare('SELECT household,version FROM members WHERE id=?').get(ownerId);

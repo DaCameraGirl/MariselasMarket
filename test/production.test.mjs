@@ -146,11 +146,14 @@ test('invited household authentication, private API, revision conflict and sign 
   document.retailerStores.kroger = { id:'01400513', name:'Synthetic Kroger',
     address:'100 Main St, Cincinnati, OH, 45202', zip:'45202' };
   document.receipts.push({ id: 'entry', date: '2026-12-02', store: 'Receipt store', total: 567, items: [] });
+  document.pantry.push({id:'spinach',name:'Spinach',qty:1,unit:'bag',category:'Produce',storage:'Refrigerator',
+    expiration:'2026-12-16',lowStock:1,reorderQty:2,lot:'synthetic-lot'});
   const week = '2026-11-30';
   const supplies = ['Paper towels','Pet food'].map(name=>({name,qty:1,unit:'pack',category:'Other'}));
   supplies[0].source = { provider:'Kroger Products API', store:'Synthetic Kroger', productId:'fixture-product',
     retrievedAt:'2026-12-02T12:00:00.000Z' };
-  document.weeks[week] = { ...emptyWeek(), manual: supplies };
+  document.weeks[week] = { ...emptyWeek(), manual: supplies, meals:[{id:'rice-meal',name:'Rice bowls',day:0,slot:'Dinner',
+    baseServings:1,servings:null,ingredients:[{name:'Rice',qty:1,unit:'cup',category:'Pantry'}]}] };
   assert.equal((await post('account/save', { version: 0, household: document }, cookie)).status, 200);
   assert.equal((await post('account/save', { version: 0, household: document }, cookie)).status, 409);
   const two = await post('account/register', { ...credentials, email: 'second@example.test', invite: invite() });
@@ -183,6 +186,7 @@ test('invited household authentication, private API, revision conflict and sign 
   assert.equal(publicList.status,200);
   const publicHtml=await publicList.text();
   assert.match(publicHtml,/Paper towels/);
+  assert.match(publicHtml,/8\.75 cup/);
   assert.doesNotMatch(publicHtml,/shopper@example\.test/);
   assert.equal((await post('family/share/revoke',{id:listShare.id},cookie)).status,200);
   assert.equal((await fetch(base+listShare.path)).status,404);

@@ -1,4 +1,13 @@
 export const tidy = value => String(value ?? '').trim().replace(/\s+/g, ' ');
+
+export function planningServings(size, members = []) {
+  const base=Number.isFinite(Number(size))?Number(size):1;
+  const adjustments=members.reduce((sum,member)=>{
+    const configured=member?.profile?.displayName&&Number(member.profile.portion);
+    return sum+(Number.isFinite(configured)&&configured>=.25&&configured<=3?configured-1:0);
+  },0);
+  return Math.max(.25,Math.min(100,Math.round((base+adjustments)*4)/4));
+}
 export const keyText = value => tidy(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 export const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const slots = ['Breakfast', 'Lunch', 'School lunch', 'Dinner', 'Snacks'];

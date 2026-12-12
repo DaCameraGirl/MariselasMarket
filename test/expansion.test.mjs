@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { extractReceipt } from '../public/receipt.mjs';
 import { importRecipeText, menuRequest, suggestMenu } from '../public/meal-tools.mjs';
 import { recipes } from '../public/recipes.mjs';
-import { pantryWarnings } from '../public/pantry-tools.mjs';
+import { pantryWarnings, useFirstIngredients, replenishmentSuggestions } from '../public/pantry-tools.mjs';
 import { compareRecall } from '../public/recall-match.mjs';
 import { applyCoupons } from '../public/savings.mjs';
 import { buyLine, compareBaskets } from '../public/pricing.mjs';
@@ -12,6 +12,8 @@ import { sealOffline, unsealOffline } from '../public/offline.mjs';
 import { recipeMetadata } from '../src/recipe-import.mjs';
 import { fdaRecall, fsisRecall } from '../src/recalls.mjs';
 import { groceryList } from '../public/domain.mjs';
+import { planningServings } from '../public/domain.mjs';
+import { listFor } from '../public/state.mjs';
 
 test('extracts receipt money, product quantities and date without inferring a missing total', () => {
   const scan = extractReceipt('Sample Family Market\n12/06/26\n2 x EGGS 5.98\nCHICKEN 12.40\nCLIPPED COUPON -1.00\nSALES TAX 1.35\nTOTAL $18.73\nVISA 18.73');
@@ -61,6 +63,35 @@ test('restocking derives only from recorded consumption and flags date labels', 
   assert.equal(rows[0].expiring,true);
   assert.equal(rows[1].expired,true);
   assert.equal(rows[1].restock,null);
+});
+
+test('member portions scale default meals and pantry actions use only recorded label data', () => {
+  const members=[
+    {profile:{displayName:'Adult',portion:1.25}},
+    {profile:{displayName:'Child',portion:.5}},
+    {profile:{displayName:'',portion:3}},
+  ];
+  assert.equal(planningServings(7,members),6.75);
+  const week={meals:[{id:'meal',name:'Rice bowls',day:0,slot:'Dinner',baseServings:4,servings:null,
+    ingredients:[{name:'Rice',qty:4,unit:'cup',category:'Pantry'}]}],manual:[],checked:{},overrides:{}};
+  assert.equal(listFor(week,6.75)[0].qty,6.75);
+  const pantry=[
+    {name:'Spinach',qty:1,unit:'bag',category:'Produce',expiration:'2026-12-08',lowStock:1,reorderQty:2},
+    {name:'Milk',qty:1,unit:'gal',category:'Dairy & eggs',expiration:'2026-12-10',lowStock:0,reorderQty:1},
+    {name:'Old bread',qty:1,unit:'loaf',category:'Bakery',expiration:'2026-12-01',lowStock:2,reorderQty:null},
+  ];
+  assert.deepEqual(useFirstIngredients(pantry,'2026-12-06').map(item=>item.name),['Spinach','Milk']);
+  assert.deepEqual(replenishmentSuggestions(pantry,[],'2026-12-06').map(row=>[row.item.name,row.qty]),[['Spinach',2]]);
+});
+
+test('menu suggestions prioritize ingredients whose package label date is approaching', () => {
+  const library=[
+    {id:'later',name:'Bean bowls',slot:'Dinner',baseServings:1,minutes:10,ingredients:[{name:'Beans',qty:1,unit:'can'}]},
+    {id:'first',name:'Spinach bowls',slot:'Dinner',baseServings:1,minutes:30,ingredients:[{name:'Spinach',qty:1,unit:'bag'}]},
+  ];
+  const constraints={servings:1,slots:['Dinner'],leftovers:false,pantryFirst:false,budgetCents:null,occasion:''};
+  const rows=suggestMenu(library,[],constraints,'2026-12-06',{priorityNames:new Set(['spinach'])});
+  assert.equal(rows[0].recipe.id,'first');
 });
 
 test('recall notices preserve authoritative links and classify incomplete evidence as possible', () => {

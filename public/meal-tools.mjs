@@ -39,10 +39,11 @@ export function suggestMenu(library, stock, constraints, today, options = {}) {
       const coverage = recipe.ingredients.reduce((sum, item) => sum + Math.min(1, own(item, stock, today) / (item.qty * demand)), 0);
       const repeat = recipe.ingredients.filter(item => ingredients.has(keyText(item.name))).length;
       const deal = recipe.ingredients.filter(item => options.deals?.has(keyText(item.name))).length;
+      const useFirst = recipe.ingredients.filter(item => options.priorityNames?.has(keyText(item.name))).length;
       const eventMatch = constraints.occasion && Array.isArray(recipe.occasions)
         && recipe.occasions.some(event=>keyText(constraints.occasion).includes(keyText(event)));
       return coverage * (constraints.pantryFirst ? 9 : constraints.budgetCents!==null ? 7 : 3)
-        + repeat * (constraints.budgetCents!==null?1.6:0.8) + deal * 2 + (eventMatch && day===5?24:0)
+        + repeat * (constraints.budgetCents!==null?1.6:0.8) + deal * 2 + useFirst * 12 + (eventMatch && day===5?24:0)
         - (uses.get(recipe.id) ?? 0) * 7
         - (recipe.minutes ?? 25) / 100;
     };

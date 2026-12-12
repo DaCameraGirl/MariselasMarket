@@ -85,6 +85,11 @@ try {
   await button('Review suggestions').click();
   await page.getByText('Affordability is unverified',{exact:false}).waitFor();
   await button('Add suggested meals').click();
+  await button('Month view').click();
+  await page.getByRole('heading',{name:new Date().toLocaleDateString('en-US',{month:'long',year:'numeric'}),exact:true}).waitFor();
+  assert.equal(await page.locator('.month-day').count(),42);
+  await page.locator('.month-day:has(span)').first().click();
+  await heading('Meal planner');
   await button('Reusable menus').click(); await button('Save current week as menu').click();
   await page.getByLabel('Menu name').fill('Our school week'); await button('Save menu').click();
   await nav('Grocery list');
@@ -130,7 +135,19 @@ try {
   await nav('Pantry');
   await button('Add pantry item').click();
   await page.getByLabel('Item name').fill('Guest pantry stock');
+  await page.getByLabel('Quantity',{exact:true}).fill('1');
+  await page.getByLabel('Package label date').fill(new Date(Date.now()+2*86400000).toISOString().slice(0,10));
+  await page.getByLabel('Low stock threshold').fill('2');
+  await page.getByLabel('Quantity to add when low').fill('3');
   await button('Add item').click();
+  await page.getByRole('heading',{name:'Use first',exact:true}).waitFor();
+  await button('Plan with these ingredients').click();
+  assert.match(await page.getByLabel('Household request').inputValue(),/Guest pantry stock/);
+  await button('Close').click();
+  await nav('Pantry');
+  await button('Add 1 low-stock item to list').click();
+  await nav('Grocery list');
+  await page.getByText('Guest pantry stock',{exact:true}).first().waitFor();
   await nav('Cook or Order');
   await construction('Live restaurant search and checkout');
   await button('Enter prices').click();
@@ -153,7 +170,7 @@ try {
   await nav('Grocery list');
   await page.getByText('Guest groceries',{exact:true}).waitFor();
   await nav('Pantry');
-  await page.getByText('Guest pantry stock',{exact:true}).waitFor();
+  await page.getByText('Guest pantry stock',{exact:true}).first().waitFor();
   const localDraft = await page.evaluate(key => localStorage.getItem(key), guestStorage);
 
   await button('Account').click();
@@ -183,7 +200,7 @@ try {
       route.fulfill({ json:{ configured:true, cartReady:false, linked:false } }));
     await restoredPage.goto(origin + '/#pantry');
     await restoredPage.getByRole('button',{name:'My account'}).waitFor({timeout:10000});
-    await restoredPage.getByText('Guest pantry stock',{exact:true}).waitFor({timeout:10000});
+    await restoredPage.getByText('Guest pantry stock',{exact:true}).first().waitFor({timeout:10000});
     const synced = await (await restored.request.get(origin + '/api/account')).json();
     assert.equal(synced.household.household.size, 7);
     assert.deepEqual(synced.household.mealCostComparison, { name:'Guest restaurant meal', portions:7, cook:2050, order:3475 });
@@ -204,6 +221,8 @@ try {
   await button('Save profile').click();
   await page.getByText('Synthetic household owner',{exact:true}).waitFor();
   await button('Close').click();
+  await nav('Home');
+  await page.getByText('7.25 planned portions',{exact:true}).waitFor();
   await nav('Grocery list');
   await button('Private link').click();
   const privateListLink=await page.getByLabel('Private link').inputValue();
@@ -329,6 +348,11 @@ try {
     await nav(name);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Overflow on '+name);
   }
+  await nav('Meal planner');
+  await button('Month view').click();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Overflow in phone month calendar');
+  assert.equal(await page.locator('.month-calendar').evaluate(element=>element.scrollWidth<=element.clientWidth),true);
+  await button('Close').click();
   await nav('Savings');
   await construction('Live deals and coupons');
   await construction('Live price watches');

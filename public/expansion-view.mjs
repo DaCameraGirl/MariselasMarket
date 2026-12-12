@@ -3,7 +3,7 @@ import { state, dateKey } from './state.mjs';
 import { days, keyText, round } from './domain.mjs';
 import { matchNotices } from './recall-match.mjs';
 import { bulkCheck, breakEven, directions, storeChecklist } from './route-tools.mjs';
-import { pantryWarnings, storageAreas } from './pantry-tools.mjs';
+import { pantryWarnings, storageAreas, useFirstIngredients, replenishmentSuggestions } from './pantry-tools.mjs';
 
 function title(name, detail, actions = '') {
   return '<div class="page-head"><div><h1>' + html(name) + '</h1><p class="muted">' + html(detail)
@@ -76,8 +76,15 @@ export function savings(data, error, watchResults, availability) {
     }).join('') + '</ul>' : '<p class="muted">Follow a product to track its verified package price.</p>') + '</section></div>';
 }
 export function pantryDetails() {
-  const rows = pantryWarnings(state.pantry, state.consumption, dateKey(new Date()));
-  return '<div class="actions results">' + link('Pantry-first suggestions','planner','small') + external('https://www.foodsafety.gov/keep-food-safe/foodkeeper-app','FoodKeeper')
+  const today=dateKey(new Date());
+  const rows = pantryWarnings(state.pantry, state.consumption, today);
+  const first=useFirstIngredients(state.pantry,today), replenish=replenishmentSuggestions(state.pantry,state.consumption,today);
+  return (first.length ? '<section class="use-first results" aria-labelledby="use-first-heading"><div><span class="eyebrow">Waste less this week</span><h2 id="use-first-heading">Use first</h2><p class="muted">These package label dates are approaching. Check the food and official storage guidance before using it.</p></div><ol>'
+    + first.map(item=>'<li><strong>'+html(item.name)+'</strong><span>'+html(item.storage||'Pantry')+' · '+html(item.expiration)+'</span></li>').join('')
+    + '</ol>'+btn('Plan with these ingredients','pantry-plan','primary')+'</section>' : '')
+    + '<div class="actions results">' + link('Pantry-first suggestions','planner','small')
+    + (replenish.length?btn('Add '+replenish.length+' low-stock item'+(replenish.length===1?'':'s')+' to list','pantry-replenish','small soft'):'')
+    + external('https://www.foodsafety.gov/keep-food-safe/foodkeeper-app','FoodKeeper')
     + '</div>' + (rows.length ? '<div class="stack results">' + storageAreas.map(area => {
       const group = rows.filter(row => (row.item.storage || 'Pantry') === area);
       return group.length ? '<section class="panel"><h2>' + area + '</h2><ul class="row-list">' + group.map(({item,expired,expiring,low,restock}) =>
@@ -86,6 +93,7 @@ export function pantryDetails() {
         + (expired ? '<span class="pill warn">Past label date. Check official storage guidance.</span> '
           : expiring ? '<span class="pill warn">Label date approaching</span> ' : '')
         + (low ? '<span class="pill warn">Low stock</span> ' : '')
+        + (low && item.reorderQty ? '<span class="pill">Replenish '+html(round(item.reorderQty))+' '+html(item.unit)+'</span> ' : '')
         + (restock ? '<p class="micro muted">At recent recorded use, approximately ' + restock + ' days of stock.</p>' : '')
         + '</div>' + btn('Record use','pantry-use','small quiet',attr('id',item.id)) + btn('Edit','pantry-edit','small',attr('id',item.id))
         + '</li>').join('') + '</ul></section>' : '';
