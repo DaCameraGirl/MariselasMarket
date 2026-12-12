@@ -6,6 +6,7 @@ const defaultMarketProfile = { name: '', size: 4, diet: '', allergies: '' };
 export const fresh = (profile = defaultMarketProfile) => ({
   household: { ...profile }, location: null, radius: 15,
   weeks: {}, pantry: [], recurring: [], favorites: [], saved: [], custom: [], preferred: [],
+  retailerStores: {},
   maxStops: 2, stopCost: 0, allowMembership: false, bulk: true, memberships: [], joinMemberships: false,
   mileCents: 0, pickupFeeCents: null, deliveryFeeCents: null, averageMph: 25, stopMinutes: 8, minimumSavings: 0,
   receipts: [], budgets: { week: {}, month: {}, year: {} }, consumption: [], menuTemplates: [], mealRequests: [],

@@ -174,6 +174,8 @@ function activateAccount(info) {
   labels = [];
   watched = null;
   Object.assign(dining,{status:null,offers:null,result:null,cook:null,error:''});
+  Object.assign(kroger,{status:null,stores:[],storeId:'',products:[],term:'',error:'',pricing:false});
+  restoreKrogerStore();
   family = [];
   invalidatePrices();
   render();
@@ -272,8 +274,15 @@ function editor(title, fields, submitLabel, onSubmit, extra = '') {
 function confirmAction(title, description, label, execute) {
   editor(title, '<p>' + html(description) + '</p>', label, () => { execute(); modal.close(); });
 }
-const photoInputs = kind => '<div class="photo-actions"><label>Take a photo<input type="file" accept="image/*" capture="environment" data-image="' + kind
-  + '"></label><label>Upload a photo<input type="file" accept="image/*" data-image="' + kind + '"></label></div>';
+const photoInputs = kind => {
+  const subject = { receipt:'receipt', barcode:'product barcode', recipe:'recipe' }[kind] ?? 'image';
+  return '<fieldset class="capture-tray"><legend>Add a ' + html(subject) + ' image</legend><div class="photo-actions">'
+    + '<label class="capture-choice"><input type="file" accept="image/*" capture="environment" data-image="' + kind + '">'
+    + '<span class="capture-mark camera" aria-hidden="true"></span><span><strong>Take a photo</strong><small>Use the rear camera</small></span></label>'
+    + '<label class="capture-choice"><input type="file" accept="image/*" data-image="' + kind + '">'
+    + '<span class="capture-mark library" aria-hidden="true"></span><span><strong>Choose a photo</strong><small>Use one already on this device</small></span></label></div>'
+    + '<p class="capture-note">The image is read on this device and is not added to your household account. You can type the details instead.</p></fieldset>';
+};
 const stockFields = item => '<div class="form-grid">' + field('Item name', 'name', item.name, 'required maxlength="100"')
   + select('Category', 'category', categories, item.category ?? 'Other')
   + field('Quantity', 'qty', item.qty ?? 1, 'type="number" min=".001" max="100000" step="any" required')
@@ -805,8 +814,11 @@ async function acceptImage(input) {
   if (!file) return;
   const form = input.closest('form');
   const frame = input.closest('.panel');
+  const tray = input.closest('.capture-tray');
   const status = frame.querySelector('.photo-status') ?? form?.querySelector('.message');
-  input.disabled = true;
+  const pickers = [...(tray?.querySelectorAll('input[type=file]') ?? [input])];
+  for (const picker of pickers) picker.disabled = true;
+  tray?.setAttribute('aria-busy', 'true');
   if (status) status.textContent = 'Reading the image on this device…';
   try {
     const result = input.dataset.image === 'barcode' ? await scanBarcode(file) : await extractPhoto(file, progress => {
@@ -825,7 +837,11 @@ async function acceptImage(input) {
   } catch (error) {
     if (status) status.textContent = error.message;
     else report(error.message);
-  } finally { input.disabled = false; input.value = ''; }
+  } finally {
+    for (const picker of pickers) picker.disabled = false;
+    tray?.removeAttribute('aria-busy');
+    input.value = '';
+  }
 }
 function recipeImport() {
   dialog('Import a recipe', '<div class="actions">'
@@ -997,7 +1013,14 @@ function krogerPanel() {
         + '</li>';
     }).join('') + '</ul>' : '') + '</section>';
 }
+function restoreKrogerStore() {
+  const store = state.retailerStores?.kroger;
+  if (!store || !/^\d{8}$/.test(store.id ?? '') || !store.name || !store.address) return;
+  if (!kroger.stores.some(row => row.id === store.id)) kroger.stores.unshift({ ...store });
+  kroger.storeId = store.id;
+}
 async function loadKroger() {
+  restoreKrogerStore();
   try { kroger.status = await api('kroger/status'); }
   catch { kroger.status = null; }
   if (route() === 'basket') render();
@@ -1031,15 +1054,20 @@ function findKrogerStores() {
   editor('Find a Kroger store', field('ZIP code', 'zip', state.location?.zip ?? '',
     'required pattern="[0-9]{5}" inputmode="numeric" maxlength="5"'), 'Find stores', async data => {
     const result = await api('kroger/stores?' + new URLSearchParams({ zip: data.get('zip') }));
-    kroger.stores = result.stores;
-    kroger.storeId = '';
+    const selected = kroger.stores.find(store => store.id === kroger.storeId);
+    kroger.stores = selected && !result.stores.some(store => store.id === selected.id)
+      ? [selected, ...result.stores] : result.stores;
     kroger.products = [];
     modal.close();
     dialog('Choose a Kroger store', kroger.stores.length ? '<ul class="row-list">' + kroger.stores.map(store =>
       '<li class="list-row"><div class="detail"><strong>' + html(store.name) + '</strong><br>'
       + '<span class="micro muted">' + html(store.address) + '</span></div>'
-      + btn('Use store', 'kroger-store', 'small', attr('id', store.id)) + '</li>').join('') + '</ul>'
-      : '<p>No Kroger stores were returned for this ZIP.</p>');
+      + btn(store.id === kroger.storeId ? 'Selected' : 'Use store', 'kroger-store', 'small', attr('id', store.id)
+        + (store.id === kroger.storeId ? ' disabled' : '')) + '</li>').join('') + '</ul>'
+      : '<section class="retailer-empty"><h3>No Kroger store returned for ZIP ' + html(data.get('zip')) + '</h3>'
+        + '<p>Kroger did not return a physical store for this area. Your grocery list still works, and you can record a price you see at another store without calling it a live quote.</p>'
+        + '<div class="actions">' + btn('Try another ZIP', 'kroger-empty-location', 'primary')
+        + btn('Review grocery list', 'kroger-empty-list', 'soft') + btn('Record a store price', 'price-note-add', 'quiet') + '</div></section>');
   });
 }
 function searchKroger() {
@@ -1400,7 +1428,16 @@ function cookView() {
 }
 
 const handlers = {
-  'kroger-stores':findKrogerStores, 'kroger-store':data=>{kroger.storeId=data.id;modal.close();render();},
+  'kroger-stores':findKrogerStores, 'kroger-store':data=>{
+    const store = kroger.stores.find(row => row.id === data.id);
+    if (!store) throw new Error('Choose a Kroger store again.');
+    kroger.storeId = store.id;
+    state.retailerStores ??= {};
+    state.retailerStores.kroger = { id:store.id, name:store.name, address:store.address, ...(store.zip ? { zip:store.zip } : {}) };
+    modal.close(); save({priced:false}); report('Preferred Kroger store saved for this household.');
+  },
+  'kroger-empty-location':()=>{modal.close();findKrogerStores();},
+  'kroger-empty-list':()=>{modal.close();location.hash='#grocery';},
   'kroger-search':searchKroger, 'kroger-basket':priceKrogerBasket, 'kroger-link':linkKroger,
   'kroger-list':data=>addKrogerToList(data.id),
   'kroger-unlink':()=>editor('Unlink Kroger cart','<p>Remove this Kroger cart connection?</p>',
@@ -1539,7 +1576,7 @@ const writeActions=new Set(['location','household','optimizer','menu','duplicate
   'save-list','saved-add','saved-delete','store-favorite','edit-budget','receipt-add','receipt-edit','receipt-photo',
   'receipt-remove','assign-shopper','resolve-request','suggest-menu','menu-save','menu-delete','menu-apply','pantry-use',
   'watch-add','watch-edit','watch-remove','watch-auto','clip-coupon','bulk-settings','restaurant-plan','restaurant-from-quote',
-  'price-note-add','price-note-remove',
+  'price-note-add','price-note-remove','kroger-store',
   'dining-favorite','dining-unfavorite','dining-record','meal-cost-compare','meal-cost-plan','meal-cost-clear']);
 const mutatesHousehold=action=>writeActions.has(action)||/^(?:grocery|recurring|pantry)-(?:add|edit)$/.test(action);
 document.addEventListener('click', async event => {

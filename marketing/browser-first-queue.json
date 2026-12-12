@@ -1,0 +1,26 @@
+{
+  "series": "Marisela's Market browser-first",
+  "ownerReviewRequired": true,
+  "publishingEnabled": false,
+  "items": [
+    {
+      "id": "browser-first-launch",
+      "title": "The grocery app you do not download",
+      "status": "capture-ready",
+      "source": "scripts/capture-browser-campaign.mjs",
+      "merchantCreative": false
+    },
+    {
+      "id": "family-seven-plan",
+      "title": "Seven people, one week, one grocery list",
+      "status": "script-ready",
+      "merchantCreative": false
+    },
+    {
+      "id": "camera-workflow",
+      "title": "Scan, review, and organize",
+      "status": "script-ready",
+      "merchantCreative": false
+    }
+  ]
+}

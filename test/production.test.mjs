@@ -109,6 +109,8 @@ test('invited household authentication, private API, revision conflict and sign 
   assert.equal(listing.retailers.length, 24);
   assert.equal(listing.retailers.some(row => row.enabled), false);
   const document = fresh({ name: 'Test', size: 9, diet: '', allergies: '' });
+  document.retailerStores.kroger = { id:'01400513', name:'Synthetic Kroger',
+    address:'100 Main St, Cincinnati, OH, 45202', zip:'45202' };
   document.receipts.push({ id: 'entry', date: '2026-12-02', store: 'Receipt store', total: 567, items: [] });
   const week = '2026-11-30';
   const supplies = ['Paper towels','Pet food'].map(name=>({name,qty:1,unit:'pack',category:'Other'}));
@@ -120,7 +122,9 @@ test('invited household authentication, private API, revision conflict and sign 
   const two = await post('account/register', { ...credentials, email: 'second@example.test', invite: invite() });
   const otherCookie = two.headers.get('set-cookie').split(';')[0];
   assert.equal((await (await request('account', { headers: { Cookie: otherCookie } })).json()).household, null);
-  assert.equal((await (await request('account', { headers: { Cookie: cookie } })).json()).household.household.size, 9);
+  const savedHousehold = (await (await request('account', { headers: { Cookie: cookie } })).json()).household;
+  assert.equal(savedHousehold.household.size, 9);
+  assert.equal(savedHousehold.retailerStores.kroger.id, '01400513');
   const shopperInvite = await (await post('family/invite', { role: 'shopper' }, cookie)).json();
   const shopper = await post('account/register', { ...credentials, email:'shopper@example.test', invite:shopperInvite.token });
   const shopperCookie = shopper.headers.get('set-cookie').split(';')[0];

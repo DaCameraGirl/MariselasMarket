@@ -120,6 +120,12 @@ const recipe = x => object(x) && text(x.id) && text(x.name) && text(x.slot) && N
   && (x.allergens === undefined || list(x.allergens, text)) && (x.dietary === undefined || list(x.dietary, text));
 const meal = x => recipe(x) && Number.isInteger(x.day) && x.day >= 0 && x.day < 7;
 const optionalList = (x, check) => x === undefined || list(x, check);
+const retailerStores = x => x === undefined || object(x) && Object.keys(x).length <= 20
+  && Object.entries(x).every(([provider, store]) => /^[a-z0-9-]{1,40}$/.test(provider)
+    && object(store) && typeof store.id === 'string' && /^[\w:-]{1,100}$/.test(store.id)
+    && text(store.name) && store.name.length > 0 && store.name.length <= 120
+    && text(store.address) && store.address.length <= 240
+    && (store.zip === undefined || typeof store.zip === 'string' && /^\d{5}(?:-\d{4})?$/.test(store.zip)));
 function safeDocument(data) {
   const profile = data?.household;
   const comparison = data?.mealCostComparison;
@@ -135,6 +141,7 @@ function safeDocument(data) {
       && list(week.manual, stock) && object(week.checked) && object(week.overrides)
       && Object.values(week.overrides).every(value => object(value) && Number.isFinite(value.qty)))
     && list(data.pantry, stock) && list(data.recurring, stock) && list(data.favorites, text) && list(data.preferred, text)
+    && retailerStores(data.retailerStores)
     && list(data.saved, x => object(x) && text(x.name) && list(x.items, stock) && object(x.checked))
     && list(data.custom, recipe)
     && optionalList(data.receipts, x => object(x) && text(x.id) && dateKey(x.date) && text(x.store)

@@ -32,6 +32,14 @@ try {
   context=await browser.newContext({viewport:{width:1450,height:1000}});
   const page=await context.newPage();
   page.setDefaultTimeout(9000);
+  if (!hosted) {
+    await page.route('**/api/kroger/status', route => route.fulfill({ json:{ configured:true, cartReady:false, linked:false } }));
+    await page.route('**/api/kroger/stores?*', route => {
+      const zip = new URL(route.request().url()).searchParams.get('zip');
+      return route.fulfill({ json:{ stores:zip === '32246' ? [] : [{ id:'01400513', name:'Synthetic Kroger',
+        address:'100 Main St, Cincinnati, OH, 45202', chain:'Kroger', phone:'555-0100' }] } });
+    });
+  }
   const errors=[];
   const photoUploads=[];
   page.on('pageerror',error=>errors.push(error.message));
@@ -107,6 +115,17 @@ try {
     await page.reload();
     await nav('BasketScout');
     await page.getByText('Price history (2)').waitFor();
+    await button('Find Kroger store').click();
+    await page.getByLabel('ZIP code',{exact:true}).fill('32246');
+    await button('Find stores').click();
+    await page.getByText('No Kroger store returned for ZIP 32246',{exact:true}).waitFor();
+    await button('Try another ZIP').click();
+    await page.getByLabel('ZIP code',{exact:true}).fill('45202');
+    await button('Find stores').click();
+    await button('Use store').click();
+    await page.getByText('Selected store: Synthetic Kroger · 100 Main St, Cincinnati, OH, 45202',{exact:true}).waitFor();
+    await page.reload();
+    await page.getByText('Selected store: Synthetic Kroger · 100 Main St, Cincinnati, OH, 45202',{exact:true}).waitFor();
   }
   await nav('Pantry');
   await button('Add pantry item').click();
@@ -160,6 +179,8 @@ try {
   const restored = await browser.newContext({ storageState: { cookies: [cookie], origins: [] } });
   try {
     const restoredPage = await restored.newPage();
+    if (!hosted) await restoredPage.route('**/api/kroger/status', route =>
+      route.fulfill({ json:{ configured:true, cartReady:false, linked:false } }));
     await restoredPage.goto(origin + '/#pantry');
     await restoredPage.getByRole('button',{name:'My account'}).waitFor({timeout:10000});
     await restoredPage.getByText('Guest pantry stock',{exact:true}).waitFor({timeout:10000});
@@ -168,10 +189,15 @@ try {
     assert.deepEqual(synced.household.mealCostComparison, { name:'Guest restaurant meal', portions:7, cook:2050, order:3475 });
     assert.ok(Object.values(synced.household.weeks).some(week => week.manual.some(item => item.name === 'Guest groceries')
       && week.meals.some(meal => meal.name === 'Guest restaurant meal')));
+    assert.equal(synced.household.retailerStores.kroger.id, '01400513');
+    await restoredPage.locator('nav').getByRole('link',{name:'BasketScout',exact:true}).click();
+    await restoredPage.getByText('Selected store: Synthetic Kroger · 100 Main St, Cincinnati, OH, 45202',{exact:true}).waitFor();
   } finally { await restored.close(); }
 
   await nav('Budget');
   await button('Scan receipt').click();
+  await page.getByRole('group',{name:'Add a receipt image'}).waitFor();
+  await page.getByText('The image is read on this device and is not added to your household account.',{exact:false}).waitFor();
   await page.locator('input[data-image=receipt]').last().setInputFiles('test/fixtures/receipt.png');
   await page.getByLabel('Actual amount paid, USD').waitFor({timeout:40000});
   assert.equal(await page.getByLabel('Actual amount paid, USD').inputValue(),'18.73');
@@ -272,6 +298,9 @@ try {
   await construction('Nearby store lookup');
   await construction('Instacart shopping handoff');
   await page.getByText('No verified prices are available',{exact:false}).waitFor();
+  await page.setViewportSize({width:720,height:1280});
+  await nav('Home');
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Overflow on tablet Home');
   await page.setViewportSize({width:390,height:844});
   for(const name of ['Home','Meal planner','Recipes','Grocery list','Pantry','BasketScout','Budget','Savings','Cook or Order']){
     await nav(name);
@@ -358,7 +387,7 @@ try {
       headers: { Cookie: sessionName + '=' + signedInCookie.value },
     })).json()).email, null);
   } finally { await mobile.close(); }
-  console.log('Desktop and phone browser checks passed for guest plans, account upgrade, both session choices, OCR, and offline recovery.');
+  console.log('Desktop, tablet and phone browser checks passed for guest plans, account upgrade, store sync, OCR, and offline recovery.');
 } finally {
   if (hosted && context) {
     const account = await context.request.get(origin + '/api/account');
