@@ -72,8 +72,8 @@ function render() {
   const list = listFor(week,mealServings());
   const content = {
     home: () => view.home(weekKey, week, list,mealServings()),
-    planner: () => view.planner(weekKey, week, account,mealServings()),
-    recipes: () => view.recipePage(recipeFilter, favoritesOnly,mealServings()),
+    planner: () => view.planner(weekKey, week, account,mealServings(),family),
+    recipes: () => view.recipePage(recipeFilter, favoritesOnly,mealServings(),family),
     grocery: () => view.grocery(weekKey, week, list, account),
     pantry: () => view.pantry(extraView.pantryDetails()),
     basket: () => view.basket(list, { ...market, checked: week.checked, targetBudget: week.targetBudget }) + krogerPanel(),
@@ -388,7 +388,7 @@ function editMeal(meal) {
   const sources = remains.map(candidate => '<option value="' + html(candidate.id) + '"' + (candidate.id === meal.leftoverFrom ? ' selected' : '')
     + '>' + html(days[candidate.day] + ' · ' + candidate.name) + '</option>').join('');
   const existing = currentWeek().meals.some(candidate => candidate.id === meal.id);
-  const warnings = view.conflicts(meal);
+  const warnings = view.conflicts(meal,family);
   editor(existing ? 'Edit meal' : 'Add meal',
     (warnings.length ? '<p class="info warn">Check ' + html(warnings.join(', ')) + ' and review ingredient labels.</p>' : '')
     + '<div class="form-grid">' + select('Day', 'day', days, days[meal.day])
@@ -433,7 +433,7 @@ function editRecipe(recipe = null, draft = null) {
   }, recipe ? btn('Remove recipe', 'recipe-remove', 'quiet danger', attr('id', recipe.id)) : '');
 }
 function showRecipe(recipe) {
-  const risk = view.conflicts(recipe);
+  const risk = view.conflicts(recipe,family);
   editor(recipe.name, (risk.length ? '<p class="info warn">Review ' + html(risk.join(', ')) + ' and check ingredient labels.</p>' : '')
     + '<ul class="row-list">' + recipe.ingredients.map(item => '<li class="list-row"><span class="detail">' + html(item.name)
       + '</span><span>' + html(round(item.qty * mealServings() / recipe.baseServings)) + ' ' + html(item.unit) + '</span></li>').join('')
@@ -879,7 +879,7 @@ function generateMenu(prefill='') {
     const today=dateKey(new Date());
     const priorityNames=new Set(useFirstIngredients(state.pantry,today).map(item=>keyText(item.name)));
     const rows = suggestMenu(library(), state.pantry, constraints, today, {
-      acceptable: recipe => view.conflicts(recipe).length === 0,
+      acceptable: recipe => view.conflicts(recipe,family).length === 0,
       deals,
       priorityNames,
     });
@@ -1275,7 +1275,8 @@ function familyProfile(email) {
   editor(member.self?'My household profile':'Household member profile',field('Name used in the household','displayName',member.profile.displayName,'required maxlength="60"')
     +field('Portion size','portion',member.profile.portion,'required type="number" min="0.25" max="3" step="0.25"')
     +field('Dietary preferences','diet',member.profile.diet,'maxlength="100" placeholder="e.g. vegetarian"')
-    +field('Allergies and ingredient exclusions','allergies',member.profile.allergies,'maxlength="300"'),
+    +field('Allergies and ingredient exclusions','allergies',member.profile.allergies,'maxlength="300"')
+    +'<p class="muted micro">Saved profiles scale household portions and flag recipes for each named member. Recipe tags cannot replace package-label and cross-contact checks.</p>',
   'Save profile',async data=>{
     const result=await api('family/profile',{email,displayName:data.get('displayName'),portion:Number(data.get('portion')),
       diet:data.get('diet'),allergies:data.get('allergies')});

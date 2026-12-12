@@ -217,12 +217,16 @@ try {
   await button('Edit my profile').click();
   await page.getByLabel('Name used in the household').fill('Synthetic household owner');
   await page.getByLabel('Portion size').fill('1.25');
-  await page.getByLabel('Dietary preferences').fill('Flexible');
+  await page.getByLabel('Dietary preferences').fill('vegan');
+  await page.getByLabel('Allergies and ingredient exclusions').fill('milk');
   await button('Save profile').click();
   await page.getByText('Synthetic household owner',{exact:true}).waitFor();
   await button('Close').click();
   await nav('Home');
   await page.getByText('7.25 planned portions',{exact:true}).waitFor();
+  await nav('Recipes');
+  await page.getByText(/Synthetic household owner: milk/).first().waitFor();
+  await page.getByText(/Synthetic household owner: vegan preference/).first().waitFor();
   await nav('Grocery list');
   await button('Private link').click();
   const privateListLink=await page.getByLabel('Private link').inputValue();

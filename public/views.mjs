@@ -1,4 +1,4 @@
-import { days, slots, categories, keyText, round } from './domain.mjs';
+import { days, slots, categories, keyText, round, recipeConflicts } from './domain.mjs';
 import { compareBaskets, promotionFor } from './pricing.mjs';
 import { noteRetailers, recentPriceNotes } from './price-notes.mjs';
 import { state, library, dateKey, parseDate, addDays, pendingMeals } from './state.mjs';
@@ -25,14 +25,7 @@ export const usd = cents => (cents / 100).toLocaleString('en-US', { style: 'curr
 export const placeLabel = () => state.location ? state.location.city + ', ' + state.location.state + ' ' + state.location.zip : 'Set your shopping location';
 const shortDate = key => parseDate(key).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
 export const weekLabel = key => shortDate(key) + ' – ' + shortDate(addDays(key, 6)) + ', ' + parseDate(addDays(key, 6)).getFullYear();
-export function conflicts(meal) {
-  const terms = state.household.allergies.split(',').map(keyText).filter(Boolean);
-  const tagged = (meal.allergens ?? []).map(keyText);
-  const aliases = { dairy: 'milk', eggs: 'egg', peanuts: 'peanut', nuts: 'tree nuts', gluten: 'wheat', soybeans: 'soy' };
-  const hits = terms.filter(term => tagged.includes(aliases[term] ?? term)
-    || meal.ingredients.some(item => (' ' + keyText(item.name) + ' ').includes(' ' + term + ' ')));
-  return [...hits, ...(state.household.diet && !meal.dietary?.includes(state.household.diet) ? [state.household.diet + ' preference'] : [])];
-}
+export const conflicts = (meal,members=[]) => recipeConflicts(meal,state.household,members);
 function tile(icon, name, description, route) {
   return '<a class="tile" href="#' + route + '"><span class="tile-icon" aria-hidden="true">' + icon + '</span>'
     + '<span class="tile-content"><strong>' + html(name) + '</strong><small>' + html(description) + '</small></span><span aria-hidden="true">→</span></a>';
@@ -62,7 +55,7 @@ export function home(weekKey, week, list,portions=state.household.size) {
     + '</div></div></aside></div>';
 }
 
-export function planner(weekKey, week, account = {},portions=state.household.size) {
+export function planner(weekKey, week, account = {},portions=state.household.size,members=[]) {
   const review = pendingMeals(week);
   return heading('Meal planner', 'Plan breakfast, lunch, school lunches, dinner and snacks.',
     btn('Enter your menu', 'menu', 'primary') + btn('Suggest my week','suggest-menu') + btn('Reusable menus','menu-templates')
@@ -80,10 +73,10 @@ export function planner(weekKey, week, account = {},portions=state.household.siz
         + '<button type="button" class="icon-button" data-action="meal-add" ' + attr('day', index) + ' ' + attr('slot', slot)
         + ' aria-label="Add ' + html(slot) + ' for ' + day + '">+</button></div>'
         + week.meals.filter(meal => meal.day === index && meal.slot === slot).map(meal =>
-          '<button type="button" class="meal-button ' + (meal.review || conflicts(meal).length ? 'warn' : '')
+          '<button type="button" class="meal-button ' + (meal.review || conflicts(meal,members).length ? 'warn' : '')
           + '" data-action="meal-edit" ' + attr('id', meal.id) + '>' + html(meal.name)
           + (meal.restaurant ? '<br><small>Restaurant · '+html(meal.restaurant.method)+'</small>' : meal.leftover ? '<br><small>Leftovers</small>' : meal.review ? '<br><small>Review ingredients</small>'
-            : conflicts(meal).length ? '<br><small>Review preferences</small>' : '') + '</button>').join('') + '</div>').join('')
+            : conflicts(meal,members).length ? '<br><small>Review household restrictions</small>' : '') + '</button>').join('') + '</div>').join('')
       + '</section>';
     }).join('') + '</div></section>';
 }
@@ -107,7 +100,7 @@ export function monthPlanner(monthKey) {
     }).join('')+'</div><p class="muted micro month-help">Choose a date to open its planning week.</p>';
 }
 
-export function recipePage(filter, favoritesOnly,portions=state.household.size) {
+export function recipePage(filter, favoritesOnly,portions=state.household.size,members=[]) {
   const all = library().filter(recipe => (!favoritesOnly || state.favorites.includes(recipe.id)) && (!filter || recipe.slot === filter));
   return heading('Recipes', 'Browse meal templates or add a family favorite.',
     btn('Create recipe', 'recipe-add', 'primary') + btn('Import recipe','recipe-import'))
@@ -116,7 +109,7 @@ export function recipePage(filter, favoritesOnly,portions=state.household.size) 
     + (favoritesOnly ? ' checked' : '') + '> Favorites only</label></div>'
     + '<div class="recipe-grid">' + all.map(recipe => {
       const favorite = state.favorites.includes(recipe.id);
-      const risks = conflicts(recipe);
+      const risks = conflicts(recipe,members);
       return '<article class="recipe-card"><span class="eyebrow">' + html(recipe.slot) + '</span><h3>' + html(recipe.name) + '</h3>'
         + '<p class="micro muted">' + (recipe.minutes ? recipe.minutes + ' min · ' : '') + html(recipe.complexity ?? 'Simple') + ' · Scales to ' + html(portions) + ' portions</p>'
         + (risks.length ? '<p class="pill warn">Review ' + html(risks.join(', ')) + '</p>' : '')

@@ -11,8 +11,7 @@ import { directions, breakEven, bulkCheck } from '../public/route-tools.mjs';
 import { sealOffline, unsealOffline } from '../public/offline.mjs';
 import { recipeMetadata } from '../src/recipe-import.mjs';
 import { fdaRecall, fsisRecall } from '../src/recalls.mjs';
-import { groceryList } from '../public/domain.mjs';
-import { planningServings } from '../public/domain.mjs';
+import { groceryList, planningServings, recipeConflicts } from '../public/domain.mjs';
 import { listFor } from '../public/state.mjs';
 
 test('extracts receipt money, product quantities and date without inferring a missing total', () => {
@@ -92,6 +91,18 @@ test('menu suggestions prioritize ingredients whose package label date is approa
   const constraints={servings:1,slots:['Dinner'],leftovers:false,pantryFirst:false,budgetCents:null,occasion:''};
   const rows=suggestMenu(library,[],constraints,'2026-12-06',{priorityNames:new Set(['spinach'])});
   assert.equal(rows[0].recipe.id,'first');
+});
+
+test('named household profiles apply individual dietary and allergy warnings without false guarantees', () => {
+  const pizza={dietary:['vegetarian'],allergens:['wheat','milk'],ingredients:[{name:'Pizza dough'},{name:'Mozzarella'}]};
+  const members=[
+    {profile:{displayName:'Alex',portion:.75,diet:'vegan',allergies:'gluten'}},
+    {profile:{displayName:'Sam',portion:1,diet:'',allergies:'peanuts'}},
+    {profile:{displayName:'',portion:1,diet:'vegan',allergies:'milk'}},
+  ];
+  assert.deepEqual(recipeConflicts(pizza,{diet:'vegetarian',allergies:'dairy'},members),
+    ['dairy','Alex: gluten','Alex: vegan preference']);
+  assert.deepEqual(recipeConflicts({dietary:['vegan','vegetarian'],allergens:[],ingredients:[]},{},members),[]);
 });
 
 test('recall notices preserve authoritative links and classify incomplete evidence as possible', () => {

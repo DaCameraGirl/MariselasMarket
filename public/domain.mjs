@@ -9,6 +9,28 @@ export function planningServings(size, members = []) {
   return Math.max(.25,Math.min(100,Math.round((base+adjustments)*4)/4));
 }
 export const keyText = value => tidy(value).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+export function recipeConflicts(meal, household = {}, members = []) {
+  const profiles=[{label:'',diet:household.diet,allergies:household.allergies},
+    ...members.filter(member=>member?.profile?.displayName).map(member=>({label:member.profile.displayName,
+      diet:member.profile.diet,allergies:member.profile.allergies}))];
+  const tagged=new Set((meal.allergens??[]).map(keyText));
+  const ingredients=(meal.ingredients??[]).map(item=>' '+keyText(item.name)+' ');
+  const dietary=new Set((meal.dietary??[]).map(keyText));
+  const aliases={dairy:'milk',eggs:'egg',peanuts:'peanut',nuts:'tree nuts',gluten:'wheat',soybeans:'soy'};
+  const warnings=[];
+  for(const profile of profiles){
+    const prefix=profile.label?profile.label+': ':'';
+    const allergies=String(profile.allergies??'').split(/[,;]+/).map(keyText).filter(Boolean);
+    for(const term of allergies){
+      const tag=aliases[term]??term;
+      if(tagged.has(tag)||ingredients.some(name=>name.includes(' '+term+' '))) warnings.push(prefix+term);
+    }
+    const diets=String(profile.diet??'').split(/[,;/]+/).map(keyText).filter(term=>['vegetarian','vegan'].includes(term));
+    for(const diet of diets) if(!dietary.has(diet)) warnings.push(prefix+diet+' preference');
+  }
+  return [...new Set(warnings)];
+}
 export const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 export const slots = ['Breakfast', 'Lunch', 'School lunch', 'Dinner', 'Snacks'];
 export const units = ['each', 'pack', 'lb', 'oz', 'g', 'kg', 'fl oz', 'cup', 'pt', 'qt', 'gal', 'ml', 'l', 'tbsp', 'tsp'];
