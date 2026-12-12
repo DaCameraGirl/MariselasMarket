@@ -287,7 +287,9 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
         ...publicationStatus(),
         availability: { ...marketAvailability(), recipeLinks: recipeLinksAvailable() },
       });
-      if (req.method === 'GET' && url.pathname === '/api/integrations') return reply(res, 200, { retailers: adapterDashboard() });
+      if (req.method === 'GET' && url.pathname === '/api/integrations') {
+        return reply(res, 200, { retailers: adapterDashboard({ kroger: krogerStatus() }) });
+      }
       if (req.method === 'GET' && url.pathname === '/api/location') return reply(res, 200, { places: lookup(url.searchParams) });
       if (req.method === 'GET' && url.pathname === '/api/stores') {
         const zip = url.searchParams.get('zip');

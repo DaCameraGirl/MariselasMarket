@@ -22,6 +22,12 @@ test('blocks unapproved scopes and preserves verified provenance and health for 
   const retailerList = new Map(adapterDashboard().map(row => [row.id, row]));
   assert.equal(retailerList.get('target').enabled, true);
   for (const id of ['aldi', 'sams-club', 'walmart-gateway', 'walmart-opd', 'instacart']) assert.equal(retailerList.get(id).enabled, false);
+  const directKroger = new Map(adapterDashboard({ kroger: { configured: true, cartReady: false } }).map(row => [row.id, row])).get('kroger');
+  assert.equal(directKroger.enabled, true);
+  assert.equal(directKroger.authorization, 'Developer API active');
+  assert.equal(directKroger.credentials, 'Configured');
+  assert.deepEqual(directKroger.capabilities, ['Store discovery', 'Product search', 'Store price presence']);
+  assert.match(directKroger.restrictions, /Cross-retailer comparison/);
   const stamp = new Date().toISOString();
   const quote = { lineId: 'paper', storeId: '123', zip: '45202', method: 'Pickup', productId: 'paper-stock',
     name: 'Paper', size: '4 rolls', available: true, currency: 'USD', priceCents: 500, membershipRequired: false,

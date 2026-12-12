@@ -112,6 +112,8 @@ test('invited household authentication, private API, revision conflict and sign 
   document.receipts.push({ id: 'entry', date: '2026-12-02', store: 'Receipt store', total: 567, items: [] });
   const week = '2026-11-30';
   const supplies = ['Paper towels','Pet food'].map(name=>({name,qty:1,unit:'pack',category:'Other'}));
+  supplies[0].source = { provider:'Kroger Products API', store:'Synthetic Kroger', productId:'fixture-product',
+    retrievedAt:'2026-12-02T12:00:00.000Z' };
   document.weeks[week] = { ...emptyWeek(), manual: supplies };
   assert.equal((await post('account/save', { version: 0, household: document }, cookie)).status, 200);
   assert.equal((await post('account/save', { version: 0, household: document }, cookie)).status, 409);

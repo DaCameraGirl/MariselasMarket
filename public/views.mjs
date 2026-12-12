@@ -14,7 +14,10 @@ export const options = (values, selected) => values.map(value =>
   '<option' + (String(value) === String(selected) ? ' selected' : '') + '>' + html(value) + '</option>').join('');
 export const itemDescription = item => html(item.qty) + ' ' + html(item.unit)
   + (item.brand ? ' · ' + html(item.brand) + (item.generic === false ? ' only' : ' preferred') : '')
-  + (item.size ? ' · ' + html(item.size) : '') + (item.upc ? ' · UPC ' + html(item.upc) : '');
+  + (item.size ? ' · ' + html(item.size) : '') + (item.upc ? ' · UPC ' + html(item.upc) : '')
+  + (item.source?.provider && Number.isFinite(Date.parse(item.source.retrievedAt))
+    ? ' · Added from ' + html(item.source.provider) + (item.source.store ? ' at ' + html(item.source.store) : '')
+      + ' · checked ' + html(new Date(item.source.retrievedAt).toLocaleString()) : '');
 export const attr = (name, value) => 'data-' + name + '="' + html(value) + '"';
 export const underConstruction = (feature, detail) =>
   '<p class="info warn"><strong>Under construction</strong> · ' + html(feature) + '. ' + html(detail) + '</p>';
@@ -294,7 +297,7 @@ function comparisonPanel(comparison, budget) {
 
 export function integrations(retailers, error) {
   const status = stamp => stamp ? new Date(stamp).toLocaleString() : 'No retrieval recorded';
-  return heading('Retailer integrations', 'See which sources are approved for BasketScout and whether they are returning data.',
+  return heading('Retailer integrations', 'See which shopping sources are active and the exact capabilities available from each one.',
     btn('Refresh dashboard', 'refresh-integrations', 'primary') + link('Back to BasketScout', 'basket'))
     + (error ? '<p class="info warn">' + html(error) + '</p>' : !retailers ? '<p class="info">Loading retailer status…</p>'
       : '<div class="recipe-grid">' + retailers.map(retailer => '<article class="recipe-card"><div class="strip"><h3>' + html(retailer.name)

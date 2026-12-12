@@ -87,26 +87,31 @@ export const opdAuthorized = () => pricingAllowed(approval('walmart-opd')) && ap
 const instacartAuthorized = () => approval('instacart')?.scopes?.includes('shopping-handoff') === true
   && Boolean(process.env.INSTACART_API_KEY);
 
-export function adapterDashboard() {
+export function adapterDashboard(connections = {}) {
   return Object.entries(names).map(([id, name]) => {
     const entry = approval(id);
     const partner = !['walmart-opd', 'instacart', 'flipp'].includes(id) && partnerConfig(id);
     const media = !['walmart-opd', 'instacart'].includes(id) && partnerConfig(id, 'promotions');
+    const direct = id === 'kroger' && connections.kroger?.configured === true;
     const credentials = id === 'walmart-opd' ? Boolean(process.env.WALMART_CONSUMER_ID && process.env.WALMART_CLIENT_ID && process.env.WALMART_CLIENT_SECRET)
       : id === 'instacart' ? Boolean(process.env.INSTACART_API_KEY)
-        : Boolean(entry?.credentialEnv && process.env[entry.credentialEnv]);
+        : direct || Boolean(entry?.credentialEnv && process.env[entry.credentialEnv]);
     const enabled = id === 'walmart-opd' ? opdAuthorized() && providerStatus().Walmart === 'Configured for live requests'
-      : id === 'instacart' ? instacartAuthorized() : Boolean(partner || media);
+      : id === 'instacart' ? instacartAuthorized() : direct || Boolean(partner || media);
     const previous = health.get(id);
-    return { id, name, authorization: entry ? 'Approval recorded' : contacted.has(id) ? 'Inquiry submitted' : 'Approval required',
+    return { id, name, authorization: direct ? 'Developer API active'
+      : entry ? 'Approval recorded' : contacted.has(id) ? 'Inquiry submitted' : 'Approval required',
       credentials: credentials ? 'Configured' : 'Not configured', enabled,
       capabilities: id === 'walmart-opd' ? ['Store discovery', 'Pickup quotes', 'Catalog and UPC matching']
-        : id === 'instacart' ? ['Shopping handoff'] : [...(partner ? ['Store discovery', 'Live quotes', 'Product and UPC matching'] : []),
+        : id === 'instacart' ? ['Shopping handoff'] : [...(direct ? ['Store discovery', 'Product search', 'Store price presence'] : []),
+          ...(partner ? ['Live quotes', 'Product and UPC matching'] : []),
           ...(media ? ['Authorized promotions'] : [])],
-      health: enabled ? previous?.health ?? 'Awaiting first retrieval'
+      health: direct && !partner && !media ? 'Ready for store and product lookup'
+        : enabled ? previous?.health ?? 'Awaiting first retrieval'
         : id === 'walmart-opd' && credentials && opdAuthorized() ? 'Catalog import required' : 'Disabled',
       lastChecked: previous?.checked ?? null, lastSuccess: previous?.success ?? null,
-      restrictions: restrictions[id] ?? 'Requires retailer-approved store, quote and display scope before activation.' };
+      restrictions: direct ? 'Store and product search are active. Cross-retailer comparison and shopper cart use separate capability gates.'
+        : restrictions[id] ?? 'Requires retailer-approved store, quote and display scope before activation.' };
   });
 }
 

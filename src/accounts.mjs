@@ -110,7 +110,11 @@ const text = value => typeof value === 'string';
 const cents = value => Number.isSafeInteger(value) && value >= 0 && value <= 100_000_000;
 const dateKey = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value);
 const list = (value, check) => Array.isArray(value) && value.length <= 2000 && value.every(check);
-const stock = x => object(x) && text(x.name) && text(x.unit) && text(x.category) && Number.isFinite(x.qty) && x.qty >= 0;
+const stockSource = x => x === undefined || object(x) && text(x.provider) && x.provider.length <= 100
+  && text(x.store) && x.store.length <= 150 && text(x.productId) && x.productId.length <= 100
+  && text(x.retrievedAt) && Number.isFinite(Date.parse(x.retrievedAt));
+const stock = x => object(x) && text(x.name) && text(x.unit) && text(x.category) && Number.isFinite(x.qty) && x.qty >= 0
+  && stockSource(x.source);
 const recipe = x => object(x) && text(x.id) && text(x.name) && text(x.slot) && Number.isFinite(x.baseServings)
   && x.baseServings > 0 && list(x.ingredients, stock)
   && (x.allergens === undefined || list(x.allergens, text)) && (x.dietary === undefined || list(x.dietary, text));

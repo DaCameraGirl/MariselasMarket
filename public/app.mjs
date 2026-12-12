@@ -293,7 +293,7 @@ function readStock(data) {
     category: data.get('category'), brand: tidy(data.get('brand')), size: tidy(data.get('size')), generic: data.has('generic'), upc,
     matchMode: data.get('matchMode') === 'exact-name' ? 'exact-name' : 'review-equivalents' };
 }
-function editStock(type, itemId) {
+function editStock(type, itemId, draft = null) {
   const week = currentWeek();
   const list = type === 'pantry' ? state.pantry : type === 'recurring' ? state.recurring : week.manual;
   const item = itemId ? (type === 'grocery' ? currentList() : list).find(item => item.id === itemId) : null;
@@ -303,9 +303,10 @@ function editStock(type, itemId) {
     + field('Package label date', 'expiration', item?.expiration ?? '', 'type="date"')
     + field('Low stock threshold', 'lowStock', item?.lowStock ?? '', 'type="number" min="0" step="any"')
     + field('Lot or batch number', 'lot', item?.lot ?? '', 'maxlength="60"') + '</div>' : '';
-  editor((item ? 'Edit ' : 'Add ') + label, stockFields(item ?? { unit: type === 'pantry' ? 'each' : 'pack' }) + details
+  editor((item ? 'Edit ' : 'Add ') + label, stockFields(item ?? draft ?? { unit: type === 'pantry' ? 'each' : 'pack' }) + details
     + '<details><summary>Scan a product barcode</summary>' + photoInputs('barcode') + '</details>', item ? 'Save item' : 'Add item', data => {
     const updated = readStock(data);
+    if (!item && draft?.source) updated.source = structuredClone(draft.source);
     if (type === 'pantry') Object.assign(updated, { storage: data.get('storage'), expiration: data.get('expiration') || null,
       lowStock: data.get('lowStock') === '' ? null : Number(data.get('lowStock')), lot: tidy(data.get('lot')) });
     if (item && type === 'grocery') week.overrides[item.id] = updated;
@@ -989,7 +990,9 @@ function krogerPanel() {
         + '<div class="micro muted">' + html([product.brand, item?.size, product.upc].filter(Boolean).join(' · ')) + '</div>'
         + '<div class="micro muted">' + html(amount ? 'Kroger API price · ' + view.usd(Math.round(amount * 100))
           + ' · checked ' + new Date(product.retrievedAt).toLocaleString() : 'No store price returned') + '</div></div>'
+        + '<div class="actions">' + btn('Add to grocery list', 'kroger-list', 'small', attr('id', product.productId))
         + (kroger.status.linked && product.upc ? btn('Add to Kroger cart', 'kroger-cart', 'small soft', attr('id', product.productId)) : '')
+        + '</div>'
         + '</li>';
     }).join('') + '</ul>' : '') + '</section>';
 }
@@ -1044,6 +1047,18 @@ function addKrogerProduct(productId) {
     modal.close();
     report('Product added to your Kroger cart. Review your cart at Kroger before checkout.');
   });
+}
+function addKrogerToList(productId) {
+  const product = kroger.products.find(row => row.productId === productId);
+  const store = kroger.stores.find(row => row.id === kroger.storeId);
+  const item = product?.items.find(row => Number.isFinite(row.promo) && row.promo > 0)
+    ?? product?.items.find(row => Number.isFinite(row.regular) && row.regular > 0)
+    ?? product?.items[0];
+  if (!product) throw new Error('Search Kroger again before adding this product.');
+  editStock('grocery', null, { name:product.name, qty:1, unit:'each', category:'Other', brand:product.brand ?? '',
+    size:item?.size ?? '', upc:gtinKey(product.upc ?? '') ? product.upc : '', generic:false, matchMode:'exact-name',
+    source:{ provider:product.source, store:store?.name ?? 'Selected Kroger store', retrievedAt:product.retrievedAt,
+      productId:product.productId } });
 }
 function websiteTheme() {
   editor('Appearance',select('Theme','theme',['system','light','dark'],theme),'Save appearance',data=>{
@@ -1360,7 +1375,7 @@ function cookView() {
 
 const handlers = {
   'kroger-stores':findKrogerStores, 'kroger-store':data=>{kroger.storeId=data.id;modal.close();render();},
-  'kroger-search':searchKroger, 'kroger-link':linkKroger,
+  'kroger-search':searchKroger, 'kroger-link':linkKroger, 'kroger-list':data=>addKrogerToList(data.id),
   'kroger-unlink':()=>editor('Unlink Kroger cart','<p>Remove this Kroger cart connection?</p>',
     'Unlink',async()=>{await api('kroger/unlink',{});modal.close();await loadKroger();}),
   'kroger-cart':data=>addKrogerProduct(data.id),
