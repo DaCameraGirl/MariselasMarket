@@ -44,6 +44,7 @@ try {
   const guestStorage = 'mariselas-market.household.v1';
   await page.goto(origin);
   assert.equal(await page.locator('[data-action="install-market"]').count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.getByText('4 people', { exact:true }).waitFor();
   await button('Share app').click();
   assert.equal(await page.getByLabel('App link', { exact:true }).inputValue(), new URL('/', origin).href);
