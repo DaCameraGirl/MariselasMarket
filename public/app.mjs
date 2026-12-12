@@ -54,6 +54,10 @@ const unchecked = () => currentList().filter(item => !currentWeek().checked[item
 const asNumber = (data, field) => Number(data.get(field));
 const checked = (condition) => condition ? ' checked' : '';
 const canExplore = () => accountReady && (account.guestAccess || Boolean(account.email));
+const householdEditors = ['owner','admin','adult','editor'];
+const restrictedMembers = ['restricted','shopper','viewer'];
+const roleName = role => ({owner:'Household owner',admin:'Administrator',adult:'Adult member',restricted:'Restricted member',
+  editor:'Administrator',shopper:'Restricted member',viewer:'Read-only member'})[role] ?? role;
 
 function report(message) {
   clearTimeout(timer);
@@ -87,7 +91,7 @@ function render() {
   }
   main.innerHTML = (syncError ? '<div class="info warn" role="status">' + html(syncError)
     + ' ' + btn('Retry save', 'sync', 'small quiet') + '</div>' : '') + (hasStorageIssue() ? '<p class="info warn">Browser storage is unavailable. Changes may be lost when this page closes.</p>' : '')
-    + (account.email && ['viewer','shopper'].includes(account.role) ? '<p class="info micro">Household access: ' + html(account.role) + '</p>' : '')
+    + (account.email && restrictedMembers.includes(account.role) ? '<p class="info micro">Household access: ' + html(roleName(account.role)) + '</p>' : '')
     + content[destination]() + (['recipes','grocery','pantry'].includes(destination) ? '<div id="contextual-market"></div>' : '');
   if (['recipes','grocery','pantry'].includes(destination)) void showContextualProducts(destination);
   $('#header-location').textContent = state.location?.zip ?? 'Set location';
@@ -1180,14 +1184,31 @@ function printSections() {
 window.addEventListener('afterprint',()=>{ document.body.classList.remove('printing-route'); $('#printout').replaceChildren(); });
 
 async function familyPanel() {
-  family=(await api('family/members')).members;
-  dialog('Family sharing','<p>Editors manage the household. Shoppers can check assigned items and request meals. Viewers can read the household.</p>'
-    +'<ul class="row-list">'+family.map(member=>'<li class="list-row"><span class="detail">'+html(member.email+' · '+member.role)+'</span>'
-      +(account.role==='owner'&&member.role!=='owner'?btn('Permissions','family-member','small',attr('id',member.email)):'')+'</li>').join('')+'</ul>'
-    +(account.role==='owner'?btn('Invite a household member','family-invite','primary'):''));
+  const canManage=['owner','admin'].includes(account.role);
+  const [memberResult,activityResult,invitationsResult]=await Promise.all([
+    api('family/members'),api('family/activity'),canManage?api('family/invitations'):Promise.resolve({invitations:[]}),
+  ]);
+  family=memberResult.members;
+  const invitations=invitationsResult.invitations;
+  const activity=activityResult.activity.slice(0,8);
+  dialog('Household team','<p>Plan together without sharing passwords. Each person has their own sign-in and household profile.</p>'
+    +'<div class="family-board"><section><h3>People</h3><ul class="row-list">'+family.map(member=>'<li class="list-row"><div class="detail"><strong>'
+      +html(member.profile.displayName||member.email)+'</strong><div class="muted micro">'+html(roleName(member.role))
+      +(member.profile.diet?' · '+html(member.profile.diet):'')+(member.profile.allergies?' · Allergies: '+html(member.profile.allergies):'')+'</div></div>'
+      +btn(member.self?'Edit my profile':'Profile','family-profile','small quiet',attr('id',member.email))
+      +(canManage&&member.role!=='owner'&&(account.role==='owner'||member.role!=='admin')?btn('Permissions','family-member','small',attr('id',member.email)):'')+'</li>').join('')+'</ul></section>'
+    +(canManage?'<section><div class="section-head"><h3>Open invitations</h3>'+btn('Invite member','family-invite','small primary')+'</div>'
+      +(invitations.length?'<ul class="row-list">'+invitations.map(invite=>'<li class="list-row"><span class="detail">'+html(roleName(invite.role))
+        +'<br><small class="muted">Expires '+html(new Date(invite.expires).toLocaleString())+'</small></span>'+btn('Revoke','family-invite-revoke','small danger',attr('id',invite.id))+'</li>').join('')+'</ul>'
+        :'<p class="muted micro">No invitation codes are waiting to be used.</p>')+'</section>':'')
+    +'<section><h3>Recent activity</h3>'+(activity.length?'<ol class="activity-list">'+activity.map(row=>'<li><strong>'+html(row.detail)+'</strong><span>'+html(row.actor)+' · '+html(new Date(row.created).toLocaleString())+'</span></li>').join('')+'</ol>'
+      :'<p class="muted micro">Shopping checkoffs, assignments and team changes will appear here.</p>')+'</section></div>');
 }
 function inviteFamily() {
-  editor('Invite a household member',select('Permission','role',['editor','shopper','viewer'],'shopper'),'Create family invitation',async data=>{
+  const choices=account.role==='owner'?['admin','adult','restricted']:['adult','restricted'];
+  editor('Invite a household member',select('Role','role',choices,'restricted')
+    +'<p class="muted micro">Administrators manage the household team. Adult members edit plans. Restricted members shop only assigned items.</p>',
+  'Create family invitation',async data=>{
     await flushAccount();
     if(pendingSave) throw new Error('Save this household before inviting collaborators.');
     if(!account.household && account.version===0) {
@@ -1199,22 +1220,60 @@ function inviteFamily() {
       +field('Invitation code','invite',result.token,'readonly')+btn('Back to family sharing','family','small'));
   });
 }
+async function revokeInvitation(id) {
+  await api('family/invite/revoke',{id});
+  await familyPanel();
+}
 function familyPermissions(email) {
   const member=family.find(row=>row.email===email);
-  editor('Family permissions','<p>'+html(email)+'</p>'+select('Permission','role',['editor','shopper','viewer','remove'],member?.role),
+  const choices=account.role==='owner'?['admin','adult','restricted','remove']:['adult','restricted','remove'];
+  editor('Family permissions','<p>'+html(email)+'</p>'+select('Role','role',choices,member?.role),
     'Save permission',async data=>{ await api('family/member',{email,role:data.get('role')}); await familyPanel(); });
+}
+function familyProfile(email) {
+  const member=family.find(row=>row.email===email);
+  if(!member)return;
+  editor(member.self?'My household profile':'Household member profile',field('Name used in the household','displayName',member.profile.displayName,'required maxlength="60"')
+    +field('Portion size','portion',member.profile.portion,'required type="number" min="0.25" max="3" step="0.25"')
+    +field('Dietary preferences','diet',member.profile.diet,'maxlength="100" placeholder="e.g. vegetarian"')
+    +field('Allergies and ingredient exclusions','allergies',member.profile.allergies,'maxlength="300"'),
+  'Save profile',async data=>{
+    const result=await api('family/profile',{email,displayName:data.get('displayName'),portion:Number(data.get('portion')),
+      diet:data.get('diet'),allergies:data.get('allergies')});
+    family=result.members; await familyPanel();
+  });
 }
 async function assignShopper(itemId) {
   const members=(await api('family/members')).members;
   const week=currentWeek();
   editor('Assign a grocery item',select('Shopper','shopper',members.filter(row=>row.role!=='viewer').map(row=>row.email),
     week.assignments?.[itemId],'<option value="">Unassigned</option>'),'Save assignment',data=>{
-      week.assignments??={};
-      if(data.get('shopper')) week.assignments[itemId]=data.get('shopper');
-      else delete week.assignments[itemId];
-      modal.close(); save({priced:false});
+      return api('family/assign',{week:weekKey,id:itemId,assignee:data.get('shopper')}).then(info=>{
+        receiveShared(info); modal.close(); invalidatePrices(); render(); report('Shopping assignment saved.');
+      });
     });
 }
+async function privateShareList() {
+  await flushAccount();
+  if(pendingSave)throw new Error('Save pending household changes before creating a private link.');
+  const result=await api('family/share',{week:weekKey,hours:24});
+  const link=location.origin+result.path;
+  dialog('Private grocery list link','<p>Anyone with this read-only link can see this week’s grocery items. It expires in 24 hours and can be revoked.</p>'
+    +field('Private link','link',link,'readonly')+'<div class="actions">'+btn('Copy link','copy-private-share','primary',attr('id',link))
+    +btn('Manage links','manage-shares','small')+'</div>');
+}
+async function copyPrivateShare(link) {
+  await navigator.clipboard.writeText(link);
+  report('Private grocery list link copied.');
+}
+async function manageShares() {
+  const {shares}=await api('family/shares');
+  dialog('Shared grocery list links',shares.length?'<ul class="row-list">'+shares.map(share=>'<li class="list-row"><span class="detail">Week of '
+    +html(share.week)+'<br><small class="muted">Expires '+html(new Date(share.expires).toLocaleString())+'</small></span>'
+    +btn('Revoke','share-revoke','small danger',attr('id',share.id))+'</li>').join('')+'</ul>'
+    :'<p class="muted">No active private grocery list links.</p>');
+}
+async function revokeShare(id){await api('family/share/revoke',{id});await manageShares();}
 function receiveShared(info) {
   if(!info.email||info.email!==account.email) return;
   account={...account,...info};
@@ -1237,7 +1296,7 @@ function familyMeal() {
   if(!account.email) return openAccount();
   const requests=state.mealRequests.filter(row=>row.week===weekKey);
   editor('Meal requests','<ul class="row-list">'+requests.map(row=>'<li class="list-row"><span class="detail">'+html(row.name+' · '+row.requester)
-    +'</span>'+(['owner','editor'].includes(account.role)?btn('Resolve','resolve-request','small',attr('id',row.id)):'')+'</li>').join('')+'</ul>'
+    +'</span>'+(householdEditors.includes(account.role)?btn('Resolve','resolve-request','small',attr('id',row.id)):'')+'</li>').join('')+'</ul>'
     +field('Request a meal','name','','maxlength="100" required'),'Send meal request',async data=>{
     await flushAccount();
     if(pendingSave) throw new Error('Save pending household changes before making a request.');
@@ -1245,8 +1304,9 @@ function familyMeal() {
     modal.close();render();
   });
 }
-function exportHousehold() {
-  const file=URL.createObjectURL(new Blob([JSON.stringify(state,null,2)],{type:'application/json'}));
+async function exportHousehold() {
+  const content=account.email?await api('family/export'):state;
+  const file=URL.createObjectURL(new Blob([JSON.stringify(content,null,2)],{type:'application/json'}));
   const anchor=document.createElement('a');anchor.href=file;anchor.download='mariselas-market-household.json';anchor.click();
   setTimeout(()=>URL.revokeObjectURL(file),3000);
 }
@@ -1424,7 +1484,7 @@ function cookView() {
   }
   return restaurantView.cookOrOrder({...dining,cook,comparison:state.mealCostComparison,zip:state.location?.zip,favorites:state.restaurantFavorites,
     orders:state.receipts.filter(row=>row.type==='restaurant').sort((a,b)=>b.date.localeCompare(a.date)),
-    canEdit:!account.email||['owner','editor'].includes(account.role),signedIn:Boolean(account.email)});
+    canEdit:!account.email||householdEditors.includes(account.role),signedIn:Boolean(account.email)});
 }
 
 const handlers = {
@@ -1446,8 +1506,11 @@ const handlers = {
   'share-app': shareApp, 'copy-app-link': copyAppLink,
   theme: websiteTheme, 'offline-save':()=>offlinePrompt(true), 'offline-open':()=>offlinePrompt(false),
   'offline-remove':()=>confirmAction('Remove the offline copy','Remove this encrypted copy from this device?','Remove copy',removeOffline),
-  family:familyPanel,'family-invite':inviteFamily,'family-member':data=>familyPermissions(data.id),
+  family:familyPanel,'family-invite':inviteFamily,'family-invite-revoke':data=>revokeInvitation(data.id),
+  'family-member':data=>familyPermissions(data.id),'family-profile':data=>familyProfile(data.id),
   'assign-shopper':data=>assignShopper(data.id),'meal-request':familyMeal,
+  'private-share':privateShareList,'copy-private-share':data=>copyPrivateShare(data.id),'manage-shares':manageShares,
+  'share-revoke':data=>revokeShare(data.id),
   'resolve-request':data=>{state.mealRequests=state.mealRequests.filter(row=>row.id!==data.id);modal.close();save({priced:false});},
   'export-account':exportHousehold,'delete-account':deleteHouseholdAccount,
   'dining-search':diningSearch, 'dining-quote':data=>diningRequest(data.id), 'cook-price':homeRecipeQuote,
@@ -1584,7 +1647,7 @@ document.addEventListener('click', async event => {
   if (!button || button.disabled) return;
   try {
     const dataset = button.dataset;
-    if (account.email && ['viewer','shopper'].includes(account.role) && mutatesHousehold(dataset.action)) {
+    if (account.email && restrictedMembers.includes(account.role) && mutatesHousehold(dataset.action)) {
       throw new Error('Your role cannot change household settings or records.');
     }
     await handlers[dataset.action]?.(dataset, button);

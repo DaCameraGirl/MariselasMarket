@@ -5,10 +5,44 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
+import { DatabaseSync } from 'node:sqlite';
 import { compareBaskets, gtinKey, normalizePackage } from '../public/pricing.mjs';
 import { ledger } from '../public/household.mjs';
 import { fresh, emptyWeek } from '../public/state.mjs';
 import { itemKey } from '../public/domain.mjs';
+import { roleCapabilities } from '../src/accounts.mjs';
+import { openDatabase } from '../src/database.mjs';
+
+test('household roles keep administration, planning and restricted shopping permissions separate',()=>{
+  assert.deepEqual(roleCapabilities('admin'),{manageMembers:true,editHousehold:true,shopAssigned:true,requestMeals:true});
+  assert.equal(roleCapabilities('adult').manageMembers,false);
+  assert.equal(roleCapabilities('adult').editHousehold,true);
+  assert.equal(roleCapabilities('restricted').editHousehold,false);
+  assert.equal(roleCapabilities('viewer').shopAssigned,false);
+});
+
+test('upgrades legacy household role tables without losing members or open invitations',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'market-role-migration-'));
+  try{
+    const path=join(dir,'legacy.sqlite'),legacy=new DatabaseSync(path);
+    legacy.exec(`PRAGMA foreign_keys=ON;
+      CREATE TABLE members(id TEXT PRIMARY KEY,email TEXT NOT NULL UNIQUE,password TEXT NOT NULL,household TEXT,version INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE family_links(member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('editor','shopper','viewer')));
+      CREATE TABLE family_invites(hash TEXT PRIMARY KEY,owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK(role IN ('editor','shopper','viewer')),expires INTEGER NOT NULL);
+      INSERT INTO members(id,email,password) VALUES ('owner','owner@example.test','x'),('member','member@example.test','x');
+      INSERT INTO family_links VALUES ('member','owner','shopper');
+      INSERT INTO family_invites VALUES ('legacy-invite','owner','editor',9999999999999);`);
+    legacy.close();
+    const migrated=openDatabase(path);
+    assert.equal(migrated.prepare('SELECT role FROM family_links WHERE member=?').get('member').role,'shopper');
+    assert.equal(migrated.prepare('SELECT role FROM family_invites WHERE hash=?').get('legacy-invite').role,'editor');
+    assert.match(migrated.prepare("SELECT sql FROM sqlite_master WHERE name='family_links'").get().sql,/restricted/);
+    assert.equal(migrated.prepare('SELECT revoked FROM family_invites WHERE hash=?').get('legacy-invite').revoked,0);
+    migrated.close();
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
 
 test('normalizes comparable packages and validates barcode check digits', () => {
   assert.deepEqual(normalizePackage('2 × 12 fl. oz.'), { qty: 24, unit: 'fl oz' });
@@ -125,20 +159,53 @@ test('invited household authentication, private API, revision conflict and sign 
   const savedHousehold = (await (await request('account', { headers: { Cookie: cookie } })).json()).household;
   assert.equal(savedHousehold.household.size, 9);
   assert.equal(savedHousehold.retailerStores.kroger.id, '01400513');
-  const shopperInvite = await (await post('family/invite', { role: 'shopper' }, cookie)).json();
+  const shopperInviteResponse=await post('family/invite', { role: 'restricted' }, cookie);
+  assert.equal(shopperInviteResponse.status,200,await shopperInviteResponse.clone().text());
+  const shopperInvite = await shopperInviteResponse.json();
   const shopper = await post('account/register', { ...credentials, email:'shopper@example.test', invite:shopperInvite.token });
+  assert.equal(shopper.status,200,await shopper.clone().text());
   const shopperCookie = shopper.headers.get('set-cookie').split(';')[0];
-  assert.equal((await shopper.json()).role,'shopper');
+  assert.equal((await shopper.json()).role,'restricted');
   assert.equal((await post('account/save', { household:document, version:1 },shopperCookie)).status,403);
+  assert.equal((await post('family/check', {week,id:itemKey(supplies[0]),checked:true},shopperCookie)).status,403);
+  assert.equal((await post('family/assign',{week,id:itemKey(supplies[0]),assignee:'shopper@example.test'},cookie)).status,200);
   assert.equal((await post('family/check', {week,id:itemKey(supplies[0]),checked:true},shopperCookie)).status,200);
   assert.equal((await post('family/check', {week,id:itemKey(supplies[1]),checked:true},cookie)).status,200);
   assert.equal((await post('family/meal',{week,name:'Baked chicken'},shopperCookie)).status,200);
+  const profile=await post('family/profile',{email:'shopper@example.test',displayName:'Alex',portion:.75,diet:'vegetarian',allergies:'peanuts'},shopperCookie);
+  assert.equal(profile.status,200,await profile.clone().text());
+  assert.equal((await profile.json()).members.find(row=>row.email==='shopper@example.test').profile.portion,.75);
   const shared = await (await request('account',{headers:{Cookie:cookie}})).json();
   assert.ok(supplies.every(row=>shared.household.weeks[week].checked[itemKey(row)]));
   assert.equal(shared.household.mealRequests[0].requester,'shopper@example.test');
-  assert.equal((await post('family/member',{email:'shopper@example.test',role:'viewer'},cookie)).status,200);
+  const listShare=await (await post('family/share',{week,hours:1},cookie)).json();
+  const publicList=await fetch(base+listShare.path);
+  assert.equal(publicList.status,200);
+  const publicHtml=await publicList.text();
+  assert.match(publicHtml,/Paper towels/);
+  assert.doesNotMatch(publicHtml,/shopper@example\.test/);
+  assert.equal((await post('family/share/revoke',{id:listShare.id},cookie)).status,200);
+  assert.equal((await fetch(base+listShare.path)).status,404);
+  const revokedInvite=await (await post('family/invite',{role:'adult'},cookie)).json();
+  assert.equal((await post('family/invite/revoke',{id:revokedInvite.id},cookie)).status,200);
+  assert.equal((await post('account/register',{...credentials,email:'revoked@example.test',invite:revokedInvite.token})).status,400);
+  const history=await (await request('family/activity',{headers:{Cookie:cookie}})).json();
+  assert.ok(['item-assigned','item-completed','profile-updated','list-revoked'].every(action=>history.activity.some(row=>row.action===action)));
+  const adminInvite=await (await post('family/invite',{role:'admin'},cookie)).json();
+  const admin=await post('account/register',{...credentials,email:'admin@example.test',invite:adminInvite.token});
+  assert.equal(admin.status,200,await admin.clone().text());
+  const adminCookie=admin.headers.get('set-cookie').split(';')[0];
+  assert.equal((await post('family/invite',{role:'adult'},adminCookie)).status,200);
+  assert.equal((await post('family/invite',{role:'admin'},adminCookie)).status,403);
+  assert.equal((await post('family/member',{email:'shopper@example.test',role:'adult'},adminCookie)).status,200);
+  assert.equal((await post('family/member',{email:'admin@example.test',role:'restricted'},adminCookie)).status,403);
+  assert.equal((await post('family/member',{email:'shopper@example.test',role:'restricted'},cookie)).status,200);
+  assert.equal((await post('family/assign',{week,id:itemKey(supplies[0]),assignee:''},cookie)).status,200);
   assert.equal((await post('family/check',{week,id:itemKey(supplies[0]),checked:false},shopperCookie)).status,403);
   assert.equal((await post('family/delete-account',{ password:credentials.password },shopperCookie)).status,200);
+  const exported=await (await request('family/export',{headers:{Cookie:cookie}})).json();
+  assert.doesNotMatch(JSON.stringify(exported),/shopper@example\.test/);
+  assert.equal(exported.household.mealRequests.length,0);
   assert.equal((await request('integrations',{headers:{Cookie:shopperCookie}})).status,401);
   const remembered = await post('account/login', { ...credentials, remember: true }, cookie);
   assert.equal(remembered.status, 200);

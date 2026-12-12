@@ -41,6 +41,14 @@ Show the real Take a photo and Choose a photo controls, the on-device privacy ex
 
 Caption: “Scan, review, and organize. Receipt and barcode images are read on the device, with manual entry always available.”
 
+## Household coordination short
+
+Opening hook: “Two shoppers. One list. No double-buying.”
+
+Show the functioning browser creating a restricted synthetic household member, assigning one grocery item, and recording the assignment in household activity. Keep both synthetic addresses visible enough to establish that separate accounts are in use. Do not show the one-time invitation code.
+
+Caption: “Give each household member their own sign-in, assign the list, and keep shopping progress together at mariselasmarket.com.”
+
 ## Production command
 
 Run `node scripts/capture-browser-campaign.mjs`. It records a 720×1280 WebM plus review screenshots and a SHA-256 manifest under ignored `artifacts/browser-campaign/`. Set `FFMPEG_BIN` to an approved local FFmpeg executable to add an H.264 MP4 to the same manifest. The script starts an isolated temporary database and does not touch production accounts or retailer data.

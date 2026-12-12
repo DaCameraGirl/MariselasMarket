@@ -9,7 +9,9 @@ import { startRestaurantLink, completeRestaurantLink, restaurantAccountLinks, un
 import { krogerStatus, krogerStores, krogerProducts, startKrogerLink, completeKrogerLink,
   krogerLinked, addToKrogerCart, unlinkKroger, krogerBasket } from './kroger.mjs';
 import { accountInfo, authenticate, guestAccess, logout, privateMode, session, updateAccount,
-  familyMembers, familyInvite, manageFamily, sharedChecklist, mealRequest, deleteAccount } from './accounts.mjs';
+  familyMembers, familyInvite, familyInvitations, revokeFamilyInvite, manageFamily, sharedChecklist, assignShopping,
+  mealRequest, updateMemberProfile, householdActivity, exportHouseholdData, createListShare, listShares, revokeListShare, openListShare,
+  deleteAccount } from './accounts.mjs';
 import { gtinKey } from '../public/pricing.mjs';
 import { tidy, units } from '../public/domain.mjs';
 import { affiliateImage, marketplacePage, outbound, recommendations, receivePostback, revenue, revenuePage, setPartnerEnabled, sitemap } from './affiliate.mjs';
@@ -79,6 +81,20 @@ function reply(res, status, data) {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(data));
 }
+const escapeHtml=value=>String(value).replace(/[&<>"']/g,character=>({
+  '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;',
+}[character]));
+function sharedListPage(list) {
+  const groups=[...new Set(list.items.map(item=>item.category))];
+  const items=groups.map(category=>'<section><h2>'+escapeHtml(category)+'</h2><ul>'+list.items.filter(item=>item.category===category)
+    .map(item=>'<li'+(item.checked?' class="done"':'')+'><span aria-hidden="true">'+(item.checked?'✓':'□')+'</span><strong>'+escapeHtml(item.name)
+      +'</strong><small>'+escapeHtml(item.qty+' '+item.unit)+'</small></li>').join('')+'</ul></section>').join('');
+  return '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+    +'<meta name="robots" content="noindex,nofollow"><title>Shared grocery list · Marisela’s Market</title><link rel="stylesheet" href="/styles.css"></head>'
+    +'<body><main class="shared-page shell"><a class="brand" href="/"><span class="logo"><i></i></span>Marisela’s <strong>Market</strong></a>'
+    +'<div class="shared-board"><p class="eyebrow">Read-only household list</p><h1>'+escapeHtml(list.household)+'</h1><p class="muted">Week of '+escapeHtml(list.week)
+    +'. Ask the household that shared this link to make changes.</p>'+items+'</div><p class="muted micro">This private link can expire or be revoked at any time.</p></main></body></html>';
+}
 async function readJson(req, limit = 64_000) {
   if (!/^application\/json(?:\s*;|$)/i.test(req.headers['content-type'] ?? '')) {
     throw new HttpError(415, 'Expected application/json.');
@@ -139,7 +155,7 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Frame-Options', 'DENY');
-  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=()');
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(self), microphone=()');
   res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob:; worker-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
   try {
     const url = new URL(req.url, 'http://local.invalid');
@@ -201,12 +217,21 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
       if (url.pathname.startsWith('/api/family/')) {
         if (!user) throw new HttpError(401, 'Sign in to use family sharing.');
         if (req.method === 'GET' && url.pathname === '/api/family/members') return reply(res, 200, { members: familyMembers(user) });
+        if (req.method === 'GET' && url.pathname === '/api/family/invitations') return reply(res, 200, { invitations: familyInvitations(user) });
+        if (req.method === 'GET' && url.pathname === '/api/family/activity') return reply(res, 200, { activity: householdActivity(user) });
+        if (req.method === 'GET' && url.pathname === '/api/family/export') return reply(res, 200, exportHouseholdData(user));
+        if (req.method === 'GET' && url.pathname === '/api/family/shares') return reply(res, 200, { shares: listShares(user) });
         if (req.method === 'POST') {
           const body = await readJson(req, 8000);
           if (url.pathname === '/api/family/invite') return reply(res, 200, familyInvite(user, body.role));
+          if (url.pathname === '/api/family/invite/revoke') return reply(res, 200, revokeFamilyInvite(user, body.id));
           if (url.pathname === '/api/family/member') return reply(res, 200, { members: manageFamily(user, body.email, body.role) });
+          if (url.pathname === '/api/family/profile') return reply(res, 200, { members: updateMemberProfile(user, body) });
           if (url.pathname === '/api/family/check') return reply(res, 200, sharedChecklist(user, body));
+          if (url.pathname === '/api/family/assign') return reply(res, 200, assignShopping(user, body));
           if (url.pathname === '/api/family/meal') return reply(res, 200, mealRequest(user, body));
+          if (url.pathname === '/api/family/share') return reply(res, 200, createListShare(user, body));
+          if (url.pathname === '/api/family/share/revoke') return reply(res, 200, revokeListShare(user, body.id));
           if (url.pathname === '/api/family/delete-account') {
             limitAccount(req);
             return reply(res, 200, await deleteAccount(user, res, body));
@@ -324,6 +349,14 @@ export async function handleRequest(req, res, { expectedOrigin, port } = {}) {
       throw new HttpError(404, 'This API route does not exist.');
     }
     if (['GET','HEAD'].includes(req.method)) {
+      const shared=url.pathname.match(/^\/shared-list\/([-\w]{43})$/);
+      if(shared){
+        const list=openListShare(shared[1]);
+        if(!list) throw new HttpError(404,'This shared grocery list is unavailable or has expired.');
+        const page=sharedListPage(list);
+        res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','X-Robots-Tag':'noindex, nofollow'});
+        return res.end(req.method==='HEAD'?undefined:page);
+      }
       if (/^\/affiliate-image\/p-[a-f0-9]{24}\.(?:jpg|png|webp)$/.test(url.pathname)) {
         const name = affiliateImage(url.pathname);
         if (!name || !process.env.MARKET_AFFILIATE_DATA) throw new HttpError(404, 'Image unavailable.');

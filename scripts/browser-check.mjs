@@ -194,6 +194,29 @@ try {
     await restoredPage.getByText('Selected store: Synthetic Kroger · 100 Main St, Cincinnati, OH, 45202',{exact:true}).waitFor();
   } finally { await restored.close(); }
 
+  await button('My account').click();
+  await button('Family sharing').click();
+  await page.getByRole('heading',{name:'Household team',exact:true}).waitFor();
+  await button('Edit my profile').click();
+  await page.getByLabel('Name used in the household').fill('Synthetic household owner');
+  await page.getByLabel('Portion size').fill('1.25');
+  await page.getByLabel('Dietary preferences').fill('Flexible');
+  await button('Save profile').click();
+  await page.getByText('Synthetic household owner',{exact:true}).waitFor();
+  await button('Close').click();
+  await nav('Grocery list');
+  await button('Private link').click();
+  const privateListLink=await page.getByLabel('Private link').inputValue();
+  const sharedList=await page.request.get(privateListLink);
+  const sharedListText=await sharedList.text();
+  assert.equal(sharedList.status(),200,sharedListText);
+  assert.match(sharedListText,/Guest groceries/);
+  assert.doesNotMatch(sharedListText,new RegExp(email.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));
+  await button('Manage links').click();
+  await button('Revoke').click();
+  assert.equal((await page.request.get(privateListLink)).status(),404);
+  await button('Close').click();
+
   await nav('Budget');
   await button('Scan receipt').click();
   await page.getByRole('group',{name:'Add a receipt image'}).waitFor();
@@ -387,7 +410,7 @@ try {
       headers: { Cookie: sessionName + '=' + signedInCookie.value },
     })).json()).email, null);
   } finally { await mobile.close(); }
-  console.log('Desktop, tablet and phone browser checks passed for guest plans, account upgrade, store sync, OCR, and offline recovery.');
+  console.log('Desktop, tablet and phone browser checks passed for guest plans, account upgrade, household profiles, private list revocation, store sync, OCR, and offline recovery.');
 } finally {
   if (hosted && context) {
     const account = await context.request.get(origin + '/api/account');

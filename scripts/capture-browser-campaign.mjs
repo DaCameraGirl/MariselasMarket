@@ -10,12 +10,13 @@ import { chromium } from 'playwright';
 const outputDirectory = 'artifacts/browser-campaign';
 const run = new Date().toISOString().replace(/[:.]/g, '-');
 const databaseDirectory = await mkdtemp(join(tmpdir(), 'mariselas-campaign-'));
-const server = spawn(process.execPath, ['src/server.mjs'], { env:{ ...process.env,
+const serverEnv={ ...process.env,
   HOST:'127.0.0.1', PORT:'0', MARKET_DB:join(databaseDirectory, 'market.sqlite'), MARKET_ORIGIN:'',
   MARKET_REQUIRE_ACCOUNT:'false', MARKET_ALLOW_GUESTS:'true', MARKET_SECURE_COOKIES:'false',
   MARKET_EDITION:'standard', MARKET_RETAILER_CONFIG:'', MARKET_RESTAURANT_CONFIG:'',
   MARKET_AFFILIATE_CONFIG:'', MARKET_AFFILIATE_DATA:'',
-}, stdio:['ignore', 'pipe', 'inherit'] });
+};
+const server = spawn(process.execPath, ['src/server.mjs'], { env:serverEnv, stdio:['ignore', 'pipe', 'inherit'] });
 
 let browser;
 try {
@@ -57,6 +58,50 @@ try {
   await page.screenshot({ path:`${outputDirectory}/${run}-grocery-list.png` });
   await pause(1400);
 
+  const ownerInvite=execFileSync(process.execPath,['src/invite.mjs'],{env:serverEnv,encoding:'utf8'}).trim().split(' ').at(-1);
+  await button('Account').click();
+  await button('Create account').click();
+  await page.getByLabel('Email',{exact:true}).fill('campaign.owner@example.test');
+  await page.getByLabel('Password',{exact:true}).fill('synthetic-campaign-password');
+  await page.getByLabel('One-time invitation',{exact:true}).fill(ownerInvite);
+  await button('Create household account').click();
+  await button('My account').waitFor();
+  await button('My account').click();
+  await button('Family sharing').click();
+  await button('Invite member').click();
+  await page.getByLabel('Role').selectOption('restricted');
+  await button('Create family invitation').click();
+  const memberInvite=await page.getByLabel('Invitation code').inputValue();
+  const memberContext=await browser.newContext({viewport:{width:390,height:844}});
+  try{
+    const memberPage=await memberContext.newPage();
+    const memberButton=name=>memberPage.getByRole('button',{name,exact:true});
+    await memberPage.goto(origin);
+    await memberButton('Account').click();
+    await memberButton('Create account').click();
+    await memberPage.getByLabel('Email',{exact:true}).fill('campaign.shopper@example.test');
+    await memberPage.getByLabel('Password',{exact:true}).fill('synthetic-shopper-password');
+    await memberPage.getByLabel('One-time invitation',{exact:true}).fill(memberInvite);
+    await memberButton('Create household account').click();
+    await memberButton('My account').waitFor();
+  }finally{await memberContext.close();}
+  await button('Back to family sharing').click();
+  await page.getByText('campaign.shopper@example.test',{exact:true}).first().waitFor();
+  await button('Close').click();
+  await nav('Grocery list');
+  await button('Assign').first().click();
+  await page.getByLabel('Shopper').selectOption('campaign.shopper@example.test');
+  await button('Save assignment').click();
+  await page.getByText(/Assigned to campaign\.shopper@example\.test/).first().waitFor();
+  await page.screenshot({path:`${outputDirectory}/${run}-household-assignment.png`});
+  await pause(1400);
+  await button('My account').click();
+  await button('Family sharing').click();
+  await page.getByText(/Assigned .* to campaign\.shopper@example\.test/).waitFor();
+  await page.screenshot({path:`${outputDirectory}/${run}-household-activity.png`});
+  await pause(1200);
+  await button('Close').click();
+
   await nav('Budget');
   await button('Scan receipt').click();
   await page.getByRole('group', { name:'Add a receipt image' }).waitFor();
@@ -95,7 +140,8 @@ try {
     ...(mp4 ? { mp4:{ path:mp4, sha256:createHash('sha256').update(await readFile(mp4)).digest('hex') } } : {}) },
     width:720, height:1280,
     source:'Functioning local Marisela’s Market browser application', data:'Isolated synthetic household',
-    scenes:['Household size seven','Weekly meal suggestions','Consolidated grocery list','On-device receipt OCR','On-device barcode scan'],
+    scenes:['Household size seven','Weekly meal suggestions','Consolidated grocery list','Two-account shopping assignment',
+      'Synchronized household activity','On-device receipt OCR','On-device barcode scan'],
     publicationApproved:false };
   const manifestPath = `${outputDirectory}/${run}-manifest.json`;
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2) + '\n');

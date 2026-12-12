@@ -111,18 +111,19 @@ export function grocery(weekKey, week, list, account = {}) {
     + (pendingMeals(week).length ? '<div class="info warn no-print">Some meals still need ingredient review. <a class="text-link" href="#planner">Review meal plan</a></div>' : '')
     + '<section class="panel results"><div class="section-head no-print"><h2>Shopping checklist</h2><div class="actions">'
     + btn('Save a copy', 'save-list', 'small', list.length ? '' : 'disabled')
-    + btn('Saved lists', 'saved-lists', 'small') + btn('Share', 'share-list', 'small', list.length ? '' : 'disabled')
+    + btn('Saved lists', 'saved-lists', 'small') + btn(account.email && ['owner','admin','adult','editor'].includes(account.role) ? 'Private link' : 'Share',
+      account.email && ['owner','admin','adult','editor'].includes(account.role) ? 'private-share' : 'share-list', 'small', list.length ? '' : 'disabled')
     + btn('Print', 'print', 'small', list.length ? '' : 'disabled') + '</div></div>'
     + (!list.length ? '<p class="muted">Add items manually or plan meals to create your grocery list.</p>' : categories.map(category => {
       const items = list.filter(item => item.category === category);
       return items.length ? '<section class="item-group"><h3>' + html(category) + '</h3><ul class="row-list">'
         + items.map(item => '<li class="list-row ' + (week.checked[item.id] ? 'done' : '') + '"><input type="checkbox" data-check="grocery" '
           + attr('id', item.id) + ' aria-label="' + html('Mark ' + item.name + ' purchased') + '"' + (week.checked[item.id] ? ' checked' : '')
-          + (account.role==='viewer' || account.role==='shopper' && week.assignments?.[item.id] && week.assignments[item.id]!==account.email ? ' disabled' : '')
+          + (account.role==='viewer' || ['restricted','shopper'].includes(account.role) && week.assignments?.[item.id]!==account.email ? ' disabled' : '')
           + '><div class="detail"><strong>' + html(item.name) + '</strong><div class="muted micro">' + itemDescription(item)
           + (item.pantryUsed > 0 ? ' · ' + html(item.pantryUsed) + ' ' + html(item.unit) + ' from pantry' : '')
           + (week.assignments?.[item.id] ? ' · Assigned to ' + html(week.assignments[item.id]) : '') + '</div></div>'
-          + (['owner','editor'].includes(account.role) ? btn('Assign','assign-shopper','small quiet',attr('id',item.id)) : '')
+          + (['owner','admin','adult','editor'].includes(account.role) ? btn('Assign','assign-shopper','small quiet',attr('id',item.id)) : '')
           + btn('Edit', 'grocery-edit', 'small quiet', attr('id', item.id) + ' aria-label="' + html('Edit ' + item.name) + '"') + '</li>').join('')
         + '</ul></section>' : '';
     }).join('')) + '</section><section class="panel results no-print"><div class="section-head"><h2>Recurring purchases</h2>'

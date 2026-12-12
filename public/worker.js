@@ -1,4 +1,4 @@
-const cacheName = 'mariselas-market-shell-v10';
+const cacheName = 'mariselas-market-shell-v11';
 const shell = ['/', '/styles.css', '/app.mjs', '/recipes.mjs', '/state.mjs', '/views.mjs', '/domain.mjs',
   '/pricing.mjs', '/price-notes.mjs', '/household.mjs', '/receipt.mjs', '/meal-tools.mjs', '/pantry-tools.mjs', '/media.mjs', '/savings.mjs',
   '/route-tools.mjs', '/recall-match.mjs', '/expansion-view.mjs', '/offline.mjs', '/cook-order.mjs', '/restaurant-view.mjs', '/market.webp', '/display.woff2', '/body.woff2',

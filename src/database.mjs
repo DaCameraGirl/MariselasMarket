@@ -26,13 +26,29 @@ export function openDatabase(path) {
   CREATE TABLE IF NOT EXISTS family_links (
     member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
     owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('editor','shopper','viewer'))
+    role TEXT NOT NULL CHECK (role IN ('admin','adult','restricted','editor','shopper','viewer'))
   );
   CREATE INDEX IF NOT EXISTS family_owner ON family_links(owner);
   CREATE TABLE IF NOT EXISTS family_invites (
     hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
-    role TEXT NOT NULL CHECK (role IN ('editor','shopper','viewer')), expires INTEGER NOT NULL
+    role TEXT NOT NULL CHECK (role IN ('admin','adult','restricted','editor','shopper','viewer')), expires INTEGER NOT NULL,
+    created INTEGER NOT NULL DEFAULT 0, revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1))
   );
+  CREATE TABLE IF NOT EXISTS member_profiles (
+    member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+    display_name TEXT NOT NULL DEFAULT '', portion REAL NOT NULL DEFAULT 1,
+    diet TEXT NOT NULL DEFAULT '', allergies TEXT NOT NULL DEFAULT '', updated INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS household_activity (
+    id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL, action TEXT NOT NULL, detail TEXT NOT NULL, created INTEGER NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS household_activity_owner ON household_activity(owner,created DESC);
+  CREATE TABLE IF NOT EXISTS family_list_shares (
+    hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    week TEXT NOT NULL, created INTEGER NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1))
+  );
+  CREATE INDEX IF NOT EXISTS family_list_shares_owner ON family_list_shares(owner,created DESC);
   CREATE TABLE IF NOT EXISTS restaurant_oauth (
     hash TEXT PRIMARY KEY, member TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE, provider TEXT NOT NULL,
     verifier TEXT NOT NULL, expires INTEGER NOT NULL
@@ -69,6 +85,33 @@ export function openDatabase(path) {
     received_at TEXT NOT NULL
   );
   `);
+  const linksSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='family_links'").get()?.sql ?? '';
+  const invitesSql = db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='family_invites'").get()?.sql ?? '';
+  if (!linksSql.includes("'admin'") || !invitesSql.includes('revoked')) {
+    db.exec(`
+      BEGIN IMMEDIATE;
+      CREATE TABLE family_links_next (
+        member TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+        owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('admin','adult','restricted','editor','shopper','viewer'))
+      );
+      INSERT INTO family_links_next SELECT member,owner,role FROM family_links;
+      CREATE TABLE family_invites_next (
+        hash TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('admin','adult','restricted','editor','shopper','viewer')),
+        expires INTEGER NOT NULL, created INTEGER NOT NULL DEFAULT 0,
+        revoked INTEGER NOT NULL DEFAULT 0 CHECK (revoked IN (0,1))
+      );
+      INSERT INTO family_invites_next(hash,owner,role,expires)
+        SELECT hash,owner,role,expires FROM family_invites;
+      DROP TABLE family_invites;
+      DROP TABLE family_links;
+      ALTER TABLE family_links_next RENAME TO family_links;
+      ALTER TABLE family_invites_next RENAME TO family_invites;
+      CREATE INDEX family_owner ON family_links(owner);
+      COMMIT;
+    `);
+  }
   return db;
 }
 

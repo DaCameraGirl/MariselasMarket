@@ -17,6 +17,8 @@ npm run test:browser
 
 Open [Marisela’s Market](http://127.0.0.1:3000). The default local mode allows browser-only guest use. Create a household invitation with `npm run invite`, then redeem it on the Account screen. Existing guest households can be imported into a new, empty account. Invited accounts persist planner, pantry, lists, budgets and receipts in SQLite. Set `MARKET_EDITION=standard` for a generic new household starting at four people. An existing profile retains its configured size.
 
+Authenticated households support owner, administrator, adult and restricted-member roles. Each person signs in separately, can keep a portion/diet/allergy profile, and sees synchronized shopping activity. Owners and administrators can revoke unused invitation codes; planners can assign individual grocery items through conflict-safe server updates. Read-only grocery-list links expire and can be revoked without exposing household email addresses.
+
 ## Planning, spending and shopping
 
 - The weekly calendar supports meals, school lunches, snacks, leftovers, favorite recipes and duplication. Natural-language menus resolve against built-in and custom recipes and can combine known mains and sides. Unfamiliar dishes need ingredient review.

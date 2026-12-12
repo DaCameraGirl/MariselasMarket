@@ -21,6 +21,13 @@
       "title": "Scan, review, and organize",
       "status": "script-ready",
       "merchantCreative": false
+    },
+    {
+      "id": "household-coordination",
+      "title": "Split the list without losing the plan",
+      "status": "capture-ready",
+      "source": "scripts/capture-browser-campaign.mjs",
+      "merchantCreative": false
     }
   ]
 }
